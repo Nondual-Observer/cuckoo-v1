@@ -87,7 +87,7 @@ python3 engine/cuckoo_mtp_speculative.py \
   --tokenizer /path/to/tokenizer.json \
   --prompt "Prove that there are infinitely many prime numbers."
 
-# 5. Local OpenAI and Ollama-compatible API server (Open WebUI, Cursor, Continue)
+# 5. Local OpenAI-compatible API server (Open WebUI, Continue)
 python3 engine/cuckoo_server.py \
   --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
   --tokenizer /path/to/tokenizer.json \
@@ -99,7 +99,7 @@ python3 engine/cuckoo_server.py \
 - **article/**: Paper 1 ([English](article/ARTICLE_EN.md) and [Russian](article/ARTICLE_RU.md)) with charts, audit details, and limitations. Papers 2 and 3 (quantization math and weight-space analysis) will be published separately.
 - **cards/**: 12 benchmark and specification charts (EN and RU).
 - **docs/**: binary file reader specification ([SPH_V3_READER_SPEC.md](docs/SPH_V3_READER_SPEC.md)).
-- **engine/**: standalone runtime for Apple Metal and NVIDIA CUDA, MTP accelerator, and local OpenAI/Ollama API server.
+- **engine/**: standalone runtime for Apple Metal and NVIDIA CUDA, MTP accelerator, and local OpenAI-compatible API server.
 - **notebooks/**: one-click Google Colab T4 interactive demo and verification notebook ([Cuckoo_v1_Colab_T4.ipynb](notebooks/Cuckoo_v1_Colab_T4.ipynb)).
 - **datasets/**: benchmark prompts and licenses ([DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md)).
 - **traces/**: complete raw JSONL outputs for Cuckoo v1 and local baselines.

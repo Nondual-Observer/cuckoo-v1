@@ -6,7 +6,7 @@ cuckoo_server.py
 Standalone local OpenAI-compatible and Ollama-compatible HTTP API server for
 Cuckoo v1 (Qwen/Qwen3.5-9B, 4.45 GB .sph v3).
 
-Connect Open WebUI, Cursor, Continue, Cherry Studio, LangChain, or any OpenAI
+Connect Open WebUI, Continue, Cherry Studio, LangChain, or any local OpenAI
 or Ollama client directly to the native zero-unpack Cuckoo v1 runtime (Apple
 Silicon Metal with optional 123 MB MTP accelerator, or NVIDIA CUDA).
 

@@ -87,7 +87,7 @@ python3 engine/cuckoo_mtp_speculative.py \
   --tokenizer /path/to/tokenizer.json \
   --prompt "Докажи шаг за шагом, что простых чисел бесконечно много."
 
-# 5. Локальный OpenAI и Ollama-совместимый API-сервер (Open WebUI, Cursor, Continue)
+# 5. Локальный OpenAI-совместимый API-сервер (Open WebUI, Continue)
 python3 engine/cuckoo_server.py \
   --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
   --tokenizer /path/to/tokenizer.json \
@@ -99,7 +99,7 @@ python3 engine/cuckoo_server.py \
 - **article/**: Статья 1 ([на русском](article/ARTICLE_RU.md) и [на английском](article/ARTICLE_EN.md)) с графиками, разбором тестов и ограничениями. Статьи 2 и 3 (математика сжатия и анализ весов) выйдут отдельно.
 - **cards/**: 12 графиков бенчмарков и спецификаций (RU и EN).
 - **docs/**: техническая спецификация чтения бинарного файла ([SPH_V3_READER_SPEC.md](docs/SPH_V3_READER_SPEC.md)).
-- **engine/**: автономный движок запуска на Apple Metal и NVIDIA CUDA, модуль MTP и локальный OpenAI/Ollama API-сервер.
+- **engine/**: автономный движок запуска на Apple Metal и NVIDIA CUDA, модуль MTP и локальный OpenAI-совместимый API-сервер.
 - **notebooks/**: ноутбук для запуска и проверки в 1 клик на бесплатной Google Colab T4 ([Cuckoo_v1_Colab_T4.ipynb](notebooks/Cuckoo_v1_Colab_T4.ipynb)).
 - **datasets/**: входные выборки и лицензии ([DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md)).
 - **traces/**: полные сырые трассы ответов Cuckoo v1 и локальных эталонов.
