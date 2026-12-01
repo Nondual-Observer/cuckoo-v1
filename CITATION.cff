@@ -1,0 +1,45 @@
+cff-version: 1.2.0
+message: "If you use Cuckoo v1 weights, engine, traces, or Paper 1 results, please cite this release."
+type: software
+title: "Cuckoo v1 (Qwen/Qwen3.5-9B): A 4.45 GB Data-Free 4-Bit Reasoning Model with Norm-Preserving Anti-Loop Weight Editing"
+authors:
+  - family-names: "Zhuk"
+    given-names: "Igor M."
+    orcid: "https://orcid.org/0009-0003-1670-8388"
+version: "1.0.0"
+doi: "10.5281/zenodo.24706354"
+date-released: "2026-12-01"
+repository-code: "https://github.com/Nondual-Observer/cuckoo-v1"
+url: "https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo"
+license: "Apache-2.0"
+keywords:
+  - "Cuckoo v1"
+  - "Qwen3.5-9B"
+  - "data-free quantization"
+  - "spherical weight editing"
+  - "GatedDeltaNet"
+  - "reasoning loops"
+  - "MTP speculative decoding"
+  - "Distinction Observable Theory"
+references:
+  - type: book
+    title: "Distinction Observable Theory (DOT), Volumes I-II"
+    authors:
+      - family-names: "Zhuk"
+        given-names: "Igor M."
+        orcid: "https://orcid.org/0009-0003-1670-8388"
+    doi: "10.5281/zenodo.23481643"
+  - type: software
+    title: "SGNE-CC v1: Weight-Space Audit and DNA Weight Editing on Qwen3.5-0.8B"
+    authors:
+      - family-names: "Zhuk"
+        given-names: "Igor M."
+        orcid: "https://orcid.org/0009-0003-1670-8388"
+    doi: "10.5281/zenodo.24235218"
+  - type: software
+    title: "SGNE-CC v2: Editing 205 Weight Columns in DeepSeek-R1-Distill-Qwen-1.5B"
+    authors:
+      - family-names: "Zhuk"
+        given-names: "Igor M."
+        orcid: "https://orcid.org/0009-0003-1670-8388"
+    doi: "10.5281/zenodo.24398165"

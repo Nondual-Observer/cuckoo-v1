@@ -1,0 +1,117 @@
+# Cuckoo v1 (Qwen/Qwen3.5-9B)
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Nondual-Observer/cuckoo-v1/blob/main/notebooks/Cuckoo_v1_Colab_T4.ipynb) [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24706353.svg)](https://doi.org/10.5281/zenodo.24706353) [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
+**[Russian README](README_RU.md)** · **[Paper 1 (EN)](article/ARTICLE_EN.md)** · **[Paper 1 (RU)](article/ARTICLE_RU.md)** · **[Colab T4 Demo & Verify](notebooks/Cuckoo_v1_Colab_T4.ipynb)** · **[Container Spec](docs/SPH_V3_READER_SPEC.md)** · **[Datasets & Licenses](DATASETS_AND_LICENSES.md)**
+
+> **Author:** Igor M. Zhuk ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Base model:** [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Apache-2.0)  
+> **Paper 1 DOI (Zenodo):** [10.5281/zenodo.24706353](https://doi.org/10.5281/zenodo.24706353) (v1.0: [10.5281/zenodo.24706354](https://doi.org/10.5281/zenodo.24706354))  
+> **Weights:** [Hugging Face](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) · **Theory (DOT):** [DOTheory](https://github.com/Nondual-Observer/DOTheory) ([DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643))  
+> **Prior releases:** SGNE-CC v1 ([DOI: 10.5281/zenodo.24235218](https://doi.org/10.5281/zenodo.24235218)) · SGNE-CC v2 ([DOI: 10.5281/zenodo.24398165](https://doi.org/10.5281/zenodo.24398165))
+
+Standard 4-bit compression breaks reasoning closure in models like Qwen3.5-9B: rounding noise triggers long self-checking loops, while the 16-bit original forces users to switch between two incompatible penalty profiles for code and math. Cuckoo v1 compresses Qwen3.5-9B (8.95B parameters, 262K context) to 4.45 GB (27% of 16-bit) without calibration data and repairs closure inside the weights via 114 exact norm-preserving rotations in the top four layers (28 to 31), leaving layers 0 to 27 untouched. With its optional 123 MB MTP accelerator, single-stream decode on Apple M1 Max rises from 46 to 59 tok/s (3.6x over 16-bit) under one shared profile (temperature 0.6, presence penalty 0.75) across code, math, science, instructions, and 260K context.
+
+Full methodology, charts, loop analysis, and limitations are in **[Paper 1](article/ARTICLE_EN.md)**.
+
+![Cuckoo v1 Model Specifications (EN)](cards/card_cuckoo_v1_01_specs_3way_en.png)
+
+## Benchmark Summary
+
+All baselines run in the official Qwen3.5-9B profiles (zero presence penalty for code; strong presence penalty 1.5 for math, science, and instructions) with external tools disabled. Cuckoo v1 uses one fixed profile everywhere. Exact unrounded metrics are stored in [METRICS_CERTIFICATE.json](verification/METRICS_CERTIFICATE.json).
+
+### Accuracy
+
+| Benchmark | 16-bit (17 GB) | 4-bit | **Cuckoo v1 (4.45 GB)** |
+| :--- | :---: | :---: | :---: |
+| MultiPL-E Code (48 tasks, 8K) | 77% | 60% | **79%** |
+| GSM8K-200 (8K) | 89% | 89% | **94%** |
+| ARC-Challenge-200 (8K) | 98% | 94% | **97%** |
+| All 8K combined (448 tasks) | 92% | 88% | **93%** |
+| AIME 2026 (30 tasks, 32K) | 66% | n/a | **67%** |
+| AllenAI IFBench (100 paired, 32K) | 64% | n/a | **67%** |
+
+On the full 300-prompt AllenAI IFBench set, Cuckoo v1 reaches 63% strict and 65% loose (vs. 65% on the official 16-bit card).
+
+### Cutoffs and Loops
+
+| Benchmark | 16-bit | 4-bit | **Cuckoo v1** |
+| :--- | :---: | :---: | :---: |
+| MultiPL-E Code (8K) | 6.3% (6.3% loop) | 29% (8.3% loop) | **0% (0% loop)** |
+| GSM8K-200 (8K) | 7.5% (0% loop) | 9.5% (0.5% loop) | **5% (0% loop)** |
+| ARC-Challenge-200 (8K) | 0.5% (0% loop) | 4.5% (0% loop) | **0.5% (0% loop)** |
+| All 8K combined (448 tasks) | 4.2% (0.7% loop) | 9.4% (1.1% loop) | **2.5% (0% loop)** |
+| AIME 2026 (32K) | 33% (0% loop) | n/a | **33% (3.3% loop)** |
+| AllenAI IFBench (100 paired, 32K) | 15% (10% loop) | n/a | **12% (11% loop)** |
+
+### Mean Output Length (Tokens)
+
+| Benchmark | 16-bit | 4-bit | **Cuckoo v1** |
+| :--- | :---: | :---: | :---: |
+| MultiPL-E Code (8K) | 1.6k | 4.2k | **0.7k** |
+| GSM8K-200 (8K) | 2.8k | 3.4k | **2.2k** |
+| ARC-Challenge-200 (8K) | 1.3k | 2.1k | **0.9k** |
+| AIME 2026 (32K) | 25k | n/a | **25k** |
+| AllenAI IFBench (100 paired, 32K) | 11k | n/a | **8.6k** |
+
+- **Long context and KV-cache up to 260K:** all 6 retrieval and arithmetic checks at 32K, 131K, and 260K pass on a single 16 GB NVIDIA Tesla T4. Uncompressed FP16 KV-cache occupies 1 GB at 32K, 4 GB at 131K, and 8 GB at 260K (plus a fixed 50 MB recurrent state), keeping total peak VRAM at 13 GB (vs. ~25 GB RAM in 16-bit). Real-document LongBench v2 (100 docs, 24K to 194K) is finishing on A100 (69 of 100 checked so far: 64%, 0 loops, 0 cutoffs) and will be added in v1.1.
+- **Benchmark charts:** [Code 8K](cards/card_cuckoo_v1_b01_code48_8k_en.png) · [GSM8K 8K](cards/card_cuckoo_v1_b02_gsm8k200_8k_en.png) · [ARC 8K](cards/card_cuckoo_v1_b03_arc200_8k_en.png) · [AIME 2026 32K](cards/card_cuckoo_v1_b04_aime2026_32k_en.png) · [IFBench 32K](cards/card_cuckoo_v1_b05_ifbench_32k_en.png)
+
+## Weight Files
+
+| File | Role | Exact Size | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| `Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph` | Main 4-bit weights | 4.45 GB (4,782,276,416 B) | `52d1e1597599012f7d651bb82e49bd09baa6224faaf70f850a564725da4eefba` |
+| `Qwen35_9B_v31_MTP_S63_FP16.sph` | Optional MTP accelerator (1.28x) | 123 MB (129,324,416 B) | `3c60a7961eb134feee1cb7b7d46a1f5c2053653135ca3be1c2ca25916a6d6994` |
+
+## Quickstart
+
+```bash
+# 1. Verify repository integrity (SHA-256 checksums, traces, links, Python syntax)
+python3 verification/verify_repo_integrity.py
+
+# 2. Run container self-test and inspect downloaded weights
+python3 engine/sph3_codec_runtime.py --self-test
+python3 engine/sph3_codec_runtime.py --inspect /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph
+
+# 3. Generate text (unified mode: temperature 0.6, presence penalty 0.75)
+python3 engine/cuckoo_engine.py \
+  --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
+  --tokenizer /path/to/tokenizer.json \
+  --temp 0.6 --presence-penalty 0.75 --top-p 0.95 --top-k 20 --max-tokens 8192 \
+  --prompt "Write a lock-free ring buffer in C++17 and explain memory ordering."
+
+# 4. Optional: Apple Silicon with the 123 MB MTP accelerator (59 tok/s on M1 Max)
+python3 engine/cuckoo_mtp_speculative.py \
+  --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
+  --mtp-sph /path/to/Qwen35_9B_v31_MTP_S63_FP16.sph \
+  --tokenizer /path/to/tokenizer.json \
+  --prompt "Prove that there are infinitely many prime numbers."
+
+# 5. Local OpenAI and Ollama-compatible API server (Open WebUI, Cursor, Continue)
+python3 engine/cuckoo_server.py \
+  --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
+  --tokenizer /path/to/tokenizer.json \
+  --port 11434
+```
+
+## Repository Contents
+
+- **article/**: Paper 1 ([English](article/ARTICLE_EN.md) and [Russian](article/ARTICLE_RU.md)) with charts, audit details, and limitations. Papers 2 and 3 (quantization math and weight-space analysis) will be published separately.
+- **cards/**: 12 benchmark and specification charts (EN and RU).
+- **docs/**: binary file reader specification ([SPH_V3_READER_SPEC.md](docs/SPH_V3_READER_SPEC.md)).
+- **engine/**: standalone runtime for Apple Metal and NVIDIA CUDA, MTP accelerator, and local OpenAI/Ollama API server.
+- **notebooks/**: one-click Google Colab T4 interactive demo and verification notebook ([Cuckoo_v1_Colab_T4.ipynb](notebooks/Cuckoo_v1_Colab_T4.ipynb)).
+- **datasets/**: benchmark prompts and licenses ([DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md)).
+- **traces/**: complete raw JSONL outputs for Cuckoo v1 and local baselines.
+- **specs/**: Apple M1 Max decode speed and MTP logs.
+- **verification/**: SHA-256 manifest, metrics certificate, and offline verifier.
+
+## Supporting the Research
+
+This is an independent open research project. Support goes toward compute and ongoing work on language model analysis, spherical quantization, localized weight editing, and open long-context evaluation.
+
+| Currency | Network | Address |
+| :--- | :--- | :--- |
+| Bitcoin | BTC | `bc1qlaxsrum7fxpml57nsrtkjfkkxl5v3xtj4d0uxe` |
+| USDT | TRC20 | `TM8U2EqVaT3tjvG6NyuKTqY4F5qc2A69Sy` |
+| Ethereum | ETH | `0x4fFc68f0d55d19Fa5EBd5f6570a41E100aFe4a98` |

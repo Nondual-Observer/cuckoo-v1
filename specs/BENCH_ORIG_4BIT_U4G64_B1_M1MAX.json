@@ -1,0 +1,72 @@
+{
+  "platform": "Apple Silicon M1 Max (Metal / MLX 0.32.4)",
+  "elapsed_s": 179.5,
+  "bf16_reference": {
+    "b1_tok_s": 16.19,
+    "pct": 100.0,
+    "ram_gib": 16.678
+  },
+  "orig_4bit_u4g64_no_mtp": {
+    "b1_decode_tok_s_mean4": 42.66,
+    "b1_decode_tok_s_prompt0": 42.68,
+    "pct_vs_bf16": 263.5,
+    "speedup_x_vs_bf16": 2.63,
+    "resident_ram_gib": 5.217,
+    "per_prompt": [
+      {
+        "prompt_idx": 0,
+        "decode_tok_s": 42.68,
+        "n_gen": 201
+      },
+      {
+        "prompt_idx": 1,
+        "decode_tok_s": 42.55,
+        "n_gen": 201
+      },
+      {
+        "prompt_idx": 2,
+        "decode_tok_s": 42.69,
+        "n_gen": 201
+      },
+      {
+        "prompt_idx": 3,
+        "decode_tok_s": 42.71,
+        "n_gen": 201
+      }
+    ]
+  },
+  "cuckoo_sph15_no_mtp_paired": {
+    "b1_decode_tok_s_mean4": 45.79,
+    "b1_decode_tok_s_prompt0": 45.99,
+    "pct_vs_bf16": 282.8,
+    "speedup_x_vs_bf16": 2.83,
+    "resident_ram_gib": 4.619,
+    "per_prompt": [
+      {
+        "prompt_idx": 0,
+        "decode_tok_s": 45.99,
+        "n_gen": 201
+      },
+      {
+        "prompt_idx": 1,
+        "decode_tok_s": 45.78,
+        "n_gen": 201
+      },
+      {
+        "prompt_idx": 2,
+        "decode_tok_s": 45.74,
+        "n_gen": 201
+      },
+      {
+        "prompt_idx": 3,
+        "decode_tok_s": 45.65,
+        "n_gen": 201
+      }
+    ]
+  },
+  "cuckoo_sph15_mtp_k1_reference": {
+    "b1_tok_s": 58.77,
+    "pct": 363.0,
+    "ram_gib": 4.746
+  }
+}
