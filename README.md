@@ -32,26 +32,30 @@ All baselines run in the official Qwen3.5-9B profiles (zero presence penalty for
 
 On the full 300-prompt AllenAI IFBench set, Cuckoo v1 reaches 63% strict and 65% loose (vs. 65% on the official 16-bit card).
 
-### Cutoffs and Loops
+### Cutoffs (3-Way Breakdown)
+
+Unclosed `<think>` traces are scored strictly as 0 (only final stated answers after `</think>` receive credit). Every cutoff is split into three mutually exclusive types: **Healthy cut** (productive reasoning hitting the cap), **Stall · no answer** (loop or breakdown before finding an answer), and **Stall · has answer** (the correct answer or passing code already appears inside `<think>`, but the model fails to close `</think>`). Format below: `Total (Healthy / Stall no ans / Stall has ans)`.
 
 | Benchmark | 16-bit | 4-bit | **Cuckoo v1** |
 | :--- | :---: | :---: | :---: |
-| MultiPL-E Code (8K) | 6.3% (6.3% loop) | 29% (8.3% loop) | **0% (0% loop)** |
-| GSM8K-200 (8K) | 7.5% (0% loop) | 9.5% (0.5% loop) | **5% (0% loop)** |
-| ARC-Challenge-200 (8K) | 0.5% (0% loop) | 4.5% (0% loop) | **0.5% (0% loop)** |
-| All 8K combined (448 tasks) | 4.2% (0.7% loop) | 9.4% (1.1% loop) | **2.5% (0% loop)** |
-| AIME 2026 (32K) | 33% (0% loop) | n/a | **33% (3.3% loop)** |
-| AllenAI IFBench (100 paired, 32K) | 15% (10% loop) | n/a | **12% (11% loop)** |
+| MultiPL-E Code (8K) | 6.3% (0% / 2.1% / 4.2%) | 29% (12.5% / 6.2% / 10.4%) | **0% (0% / 0% / 0%)** |
+| GSM8K-200 (8K) | 7.5% (1.5% / 0% / 6.0%) | 9.5% (4.5% / 0% / 5.0%) | **5.0% (2.0% / 0% / 3.0%)** |
+| ARC-Challenge-200 (8K) | 0.5% (0.5% / 0% / 0%) | 4.5% (3.5% / 0% / 1.0%) | **0.5% (0% / 0% / 0.5%)** |
+| All 8K combined (448 tasks) | 4.2% (0.9% / 0.2% / 3.1%) | 9.4% (4.9% / 0.7% / 3.8%) | **2.5% (0.9% / 0% / 1.6%)** |
+| AIME 2026 (32K) | 33% (29.0% / 0% / 4.0%) | n/a | **33% (30.0% / 0% / 3.3%)** |
+| AllenAI IFBench (100 paired, 32K) | 15% (4.0% / 10.0% / 1.0%) | n/a | **12% (1.0% / 11.0% / 0%)** |
 
-### Mean Output Length (Tokens)
+### Mean Completed Answer Length (Tokens)
+
+Clean average token length across finished responses only (excluding unfinished cutoff traces; overall means including cutoffs remain in [METRICS_CERTIFICATE.json](verification/METRICS_CERTIFICATE.json)):
 
 | Benchmark | 16-bit | 4-bit | **Cuckoo v1** |
 | :--- | :---: | :---: | :---: |
-| MultiPL-E Code (8K) | 1.6k | 4.2k | **0.7k** |
-| GSM8K-200 (8K) | 2.8k | 3.4k | **2.2k** |
-| ARC-Challenge-200 (8K) | 1.3k | 2.1k | **0.9k** |
-| AIME 2026 (32K) | 25k | n/a | **25k** |
-| AllenAI IFBench (100 paired, 32K) | 11k | n/a | **8.6k** |
+| MultiPL-E Code (8K) | 1.1k | 2.5k | **0.7k** |
+| GSM8K-200 (8K) | 2.4k | 2.9k | **1.9k** |
+| ARC-Challenge-200 (8K) | 1.3k | 1.8k | **0.9k** |
+| AIME 2026 (32K) | 22k | n/a | **22k** |
+| AllenAI IFBench (100 paired, 32K) | 7.1k | n/a | **5.4k** |
 
 - **Long context and KV-cache up to 260K:** all 6 retrieval and arithmetic checks at 32K, 131K, and 260K pass on a single 16 GB NVIDIA Tesla T4. Uncompressed FP16 KV-cache occupies 1 GB at 32K, 4 GB at 131K, and 8 GB at 260K (plus a fixed 50 MB recurrent state), keeping total peak VRAM at 13 GB (vs. ~25 GB RAM in 16-bit). Real-document LongBench v2 (100 docs, 24K to 194K) is finishing on A100 (69 of 100 checked so far: 64%, 0 loops, 0 cutoffs) and will be added in v1.1.
 - **Benchmark charts:** [Code 8K](cards/card_cuckoo_v1_b01_code48_8k_en.png) · [GSM8K 8K](cards/card_cuckoo_v1_b02_gsm8k200_8k_en.png) · [ARC 8K](cards/card_cuckoo_v1_b03_arc200_8k_en.png) · [AIME 2026 32K](cards/card_cuckoo_v1_b04_aime2026_32k_en.png) · [IFBench 32K](cards/card_cuckoo_v1_b05_ifbench_32k_en.png)
