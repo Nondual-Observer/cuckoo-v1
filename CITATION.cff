@@ -11,7 +11,8 @@ doi: "10.5281/zenodo.24706354"
 date-released: "2026-12-01"
 repository-code: "https://github.com/Nondual-Observer/cuckoo-v1"
 url: "https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo"
-license: "Apache-2.0"
+# Released under Cuckoo Non-Commercial Research License v1.0 ("No patent license is granted for commercial use.")
+license-url: "https://github.com/Nondual-Observer/cuckoo-v1/blob/main/LICENSE"
 keywords:
   - "Cuckoo v1"
   - "Qwen3.5-9B"
