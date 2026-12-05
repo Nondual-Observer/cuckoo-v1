@@ -1,21 +1,50 @@
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
+Cuckoo Non-Commercial Research License v1.0
+Copyright (c) 2026 Igor M. Zhuk (Nondual-Observer, ORCID: 0009-0003-1670-8388). All rights reserved.
 
-Copyright 2026 Igor M. Zhuk (Nondual-Observer, ORCID: 0009-0003-1670-8388)
+1. Definitions
+"Licensor" means Igor M. Zhuk (Nondual-Observer), the copyright and patent rights holder.
+"Work" means the Cuckoo v1 inference engine, source code, container specification (.sph / SPH v3),
+quantization and weight-space methods, notebooks, scripts, documentation, and associated
+compressed/modified model weights (including Qwen3.5-9B-DOT-Cuckoo and any derivatives thereof).
+"Commercial Use" means any use of the Work, directly or indirectly, intended for or directed toward
+commercial advantage or monetary compensation, including without limitation: (a) distributing or
+embedding the Work in commercial or monetized applications, games, SDKs, or hardware; (b) offering
+hosted inference, SaaS, API, or cloud services using the Work; or (c) internal business or corporate
+production deployment.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+2. Grant of Non-Commercial Research License
+Subject to the terms and conditions of this License, Licensor hereby grants You a revocable,
+non-exclusive, non-transferable, royalty-free copyright license to use, copy, and evaluate the Work
+solely for personal, academic, educational, and non-commercial research purposes, provided that all
+copies or substantial portions of the Work retain this License and all copyright and patent notices.
 
-    http://www.apache.org/licenses/LICENSE-2.0
+3. Prohibition of Commercial Use
+Commercial Use of the Work (or any derivative work thereof) is strictly prohibited without a separate
+prior written commercial license agreement with Licensor.
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+4. Patent Reservation — No Commercial Patent Grant
+No patent license is granted for commercial use.
+All patent rights, pending or future patent applications, and inventions embodied in or practiced by
+the Work (including its spherical quantization algorithms, KV-cache representations, weight-space
+editing methods, and binary container formats) are expressly reserved by Licensor. Nothing in this
+License shall be construed as granting, by implication, estoppel, exhaustion, or otherwise, any
+license or right under any patent of Licensor for any Commercial Use, or to make, have made, use,
+sell, offer for sale, host, or import the Work commercially. Any limited permission to practice
+patent claims necessary to run the Work applies strictly to non-commercial research evaluation under
+Section 2 and terminates immediately upon any breach of this License or any patent assertion against
+Licensor.
 
-Base Model Weights Notice:
-The underlying Qwen/Qwen3.5-9B base model and tokenizer are distributed under
-the Apache-2.0 license by the Qwen Team (Alibaba Cloud).
+5. Upstream Model Attribution (Apache License 2.0, Section 4 Notice)
+Model weights distributed for use with this Work are derived from the base model Qwen/Qwen3.5-9B
+(Copyright Alibaba Cloud), originally licensed under the Apache License, Version 2.0
+(https://huggingface.co/Qwen/Qwen3.5-9B). Pursuant to Section 4 of the Apache License, Version 2.0,
+Licensor's modifications, custom container format, inference engine, and derivative compressed weights
+as a whole are licensed solely under the terms of this Cuckoo Non-Commercial Research License v1.0,
+and NOT under the Apache License, Version 2.0.
+
+6. Disclaimer of Warranty and Limitation of Liability
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND
+NON-INFRINGEMENT. IN NO EVENT SHALL LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH
+THE WORK OR THE USE OR OTHER DEALINGS IN THE WORK.
