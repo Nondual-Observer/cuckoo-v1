@@ -304,11 +304,18 @@ class MtpSph15MetalSpecEngine:
             key = (int(kt_tok), int(sc_g), qm_u)
             if key not in self._wd_kern_cache:
                 tmpl = _METAL_WDOWN_4TOK_SRC_TEMPLATE if kt_tok == 4 else _METAL_WDOWN_2TOK_SRC_TEMPLATE
+                hdr_lut = ""
+                src = _specialize_mtp_wdown_src(tmpl, sc_g, qm_u, lut16)
+                if qm_u == "S63_FP16" and lut16 is not None:
+                    vals = ", ".join(f"{float(v):.6f}f" for v in lut16)
+                    hdr_lut = f"constant float LUT[16] = {{{vals}}};\n"
+                    src = src.replace(f"constexpr float LUT[16] = {{{vals}}};", "")
                 self._wd_kern_cache[key] = mx.fast.metal_kernel(
                     name=f"sph_wdown_{kt_tok}tok_split4_sg{sc_g}_{qm_u.lower()}",
                     input_names=["c_in", "w_u32", "gam"],
                     output_names=["out_part"],
-                    source=_specialize_mtp_wdown_src(tmpl, sc_g, qm_u, lut16),
+                    header=hdr_lut,
+                    source=src,
                 )
             return self._wd_kern_cache[key]
 
@@ -482,11 +489,28 @@ class MtpSph15MetalSpecEngine:
                 sc_f16 = np.frombuffer(f.read(e["len_sc"]), dtype=np.float16).copy().reshape(R_s, C_s // sc_g)
                 return u32, sc_f16, sc_g
 
-            def mk_qspec(names: list[str]) -> dict[str, Any]:
+            def mk_qspec(names: list[str], swz8: bool = False) -> dict[str, Any]:
                 parts = [rd_q(nm) for nm in names]
                 sc_g = parts[0][2]
                 u32_c = np.concatenate([p[0] for p in parts], axis=0) if len(parts) > 1 else parts[0][0]
                 gam_c = np.concatenate([p[1] for p in parts], axis=0) if len(parts) > 1 else parts[0][1]
+                if swz8 and mtp_ver == 3 and mtp_qm == "S63_FP16" and sc_g == 64 and (u32_c.shape[1] % 8 == 0):
+                    r_orig = int(u32_c.shape[0])
+                    r_pad = ((r_orig + 7) // 8) * 8
+                    if r_pad > r_orig:
+                        u32_c = np.pad(u32_c, ((0, r_pad - r_orig), (0, 0)))
+                        gam_c = np.pad(gam_c, ((0, r_pad - r_orig), (0, 0)))
+                    n_kg = int(u32_c.shape[1]) // 8
+                    w_swz = np.ascontiguousarray(u32_c.reshape(r_pad // 8, 8, n_kg, 8).transpose(0, 2, 1, 3))
+                    sc_swz = np.ascontiguousarray(gam_c.reshape(r_pad // 8, 8, n_kg).transpose(0, 2, 1))
+                    w_mx = mx.array(w_swz)
+                    sc_mx = mx.array(sc_swz, dtype=mx.float16)
+                    mx.eval(w_mx, sc_mx)
+                    return {
+                        "w": mx.zeros((r_orig, 0), dtype=mx.uint8),
+                        "w_swz": w_mx, "sc_swz": sc_mx, "r_orig": r_orig, "swz8": True,
+                        "sc": None, "bi": None, "sg": sc_g, "qm": mtp_qm, "lut16": mtp_lut16,
+                    }
                 w_mx = mx.array(u32_c)
                 if mtp_ver == 3:
                     sc_mx = mx.array(gam_c, dtype=mx.float16)
@@ -508,16 +532,16 @@ class MtpSph15MetalSpecEngine:
             self.mtp = {
                 "pre_emb_ln": rd_raw("mtp.pre_fc_norm_embedding"),
                 "pre_hid_ln": rd_raw("mtp.pre_fc_norm_hidden"),
-                "fc": mk_qspec(["mtp.fc"]),
+                "fc": mk_qspec(["mtp.fc"], swz8=True),
                 "in_ln": rd_raw("mtp.in_ln"),
                 "po_ln": rd_raw("mtp.po_ln"),
                 "qn": rd_raw("mtp.qn"),
                 "kn": rd_raw("mtp.kn"),
                 "norm": rd_raw("mtp.norm"),
-                "w_qkv": mk_qspec(["mtp.wq", "mtp.wk", "mtp.wv"]),
-                "wo": mk_qspec(["mtp.wo"]),
-                "w_gu": mk_qspec(["mtp.wg", "mtp.wu"]),
-                "wd": mk_qspec(["mtp.wd"]),
+                "w_qkv": mk_qspec(["mtp.wq", "mtp.wk", "mtp.wv"], swz8=True),
+                "wo": mk_qspec(["mtp.wo"], swz8=True),
+                "w_gu": mk_qspec(["mtp.wg", "mtp.wu"], swz8=True),
+                "wd": mk_qspec(["mtp.wd"], swz8=False),
             }
 
     def wdown_2tok_or_any(self, c_act, wd_spec: dict[str, Any]):
@@ -782,6 +806,162 @@ class MtpSph15MetalSpecEngine:
 
         return state, push, flush
 
+    def _prefill_b1_with_prefix_cache(
+        self,
+        pids: list[int],
+        kv_cap: int,
+        k_flat: list[Any],
+        v_flat: list[Any],
+        S_states: list[Any],
+        conv_hist: list[Any],
+        mtp_k: Any,
+        mtp_v: Any,
+        full_map: dict[int, int],
+        dn_map: dict[int, int],
+        cos_tbl: Any,
+        sin_tbl: Any,
+        cancel_event: Any = None,
+    ) -> tuple[np.ndarray, int, list[int], Any, bool, list[Any], list[Any]]:
+        """
+        Exact Single-Session Prefix Cache for B=1 Metal interactive & agent loops:
+        Reuses exact KV + DeltaNet + MTP state across consecutive turns sharing a prefix >= 512 tokens.
+        """
+        mx = self.mx
+        tb = self.turbo
+        Tp = len(pids)
+        pc = self._prefix_cache
+        pc_hit = (
+            pc is not None
+            and Tp > len(pc["pids"])
+            and pids[: len(pc["pids"])] == pc["pids"]
+        )
+        prefix_cut = (Tp - 3) if Tp >= 516 else 0
+
+        if pc_hit:
+            P_c = len(pc["pids"])
+            for fi in range(len(full_map)):
+                for h_kv in range(N_KV_HEADS):
+                    r0 = h_kv * kv_cap
+                    k_flat[fi][r0 : r0 + P_c] = pc["k"][fi][0, h_kv]
+                    v_flat[fi][r0 : r0 + P_c] = pc["v"][fi][0, h_kv]
+            S_states = [mx.array(s) for s in pc["S"]]
+            conv_hist = [mx.array(c) for c in pc["conv"]]
+            mtp_k[:, :, : P_c - 1, :] = pc["mtp_k"]
+            mtp_v[:, :, : P_c - 1, :] = pc["mtp_v"]
+            h_prev_last = pc["h_last"]
+            mx.eval(k_flat, v_flat, S_states, conv_hist, mtp_k, mtp_v)
+
+            if prefix_cut > P_c:
+                _, h_mid = tb._prefill_one_into_slot(
+                    pids[P_c:prefix_cut], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                    return_all_hidden=True, cancel_event=cancel_event, start_pos=P_c,
+                )
+                h_mtp_mid = mx.concatenate([h_prev_last, h_mid[:, :-1, :]], axis=1)
+                self._mtp_forward_step(
+                    mx.array(pids[P_c:prefix_cut], dtype=mx.int32), h_mtp_mid, P_c - 1,
+                    mtp_k, mtp_v, cos_tbl, sin_tbl, priming_only=True,
+                )
+                mx.eval(mtp_k, mtp_v)
+                h_cut_last = h_mid[:, -1:, :]
+                self._prefix_cache = {
+                    "pids": list(pids[:prefix_cut]),
+                    "k": [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for kf in k_flat],
+                    "v": [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for vf in v_flat],
+                    "S": [mx.array(s) for s in S_states],
+                    "conv": [mx.array(c) for c in conv_hist],
+                    "mtp_k": mtp_k[:, :, : prefix_cut - 1, :],
+                    "mtp_v": mtp_v[:, :, : prefix_cut - 1, :],
+                    "h_last": h_cut_last,
+                }
+                mx.eval(self._prefix_cache["k"], self._prefix_cache["v"], self._prefix_cache["mtp_k"], self._prefix_cache["mtp_v"], h_cut_last)
+                del h_mid, h_mtp_mid
+
+                lg0, h_tail = tb._prefill_one_into_slot(
+                    pids[prefix_cut:], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                    return_all_hidden=True, cancel_event=cancel_event, start_pos=prefix_cut,
+                )
+                mtp_start_pos = prefix_cut - 1
+                mtp_tok_ids_tail = pids[prefix_cut:]
+                h_mtp_tail = mx.concatenate([h_cut_last, h_tail], axis=1)
+                del h_tail
+            else:
+                lg0, h_tail = tb._prefill_one_into_slot(
+                    pids[P_c:], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                    return_all_hidden=True, cancel_event=cancel_event, start_pos=P_c,
+                )
+                mtp_start_pos = P_c - 1
+                mtp_tok_ids_tail = pids[P_c:]
+                h_mtp_tail = mx.concatenate([h_prev_last, h_tail], axis=1)
+                del h_tail
+        elif prefix_cut >= 512:
+            _, h_pre = tb._prefill_one_into_slot(
+                pids[:prefix_cut], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                return_all_hidden=True, cancel_event=cancel_event, start_pos=0,
+            )
+            self._mtp_forward_step(
+                mx.array(pids[1:prefix_cut], dtype=mx.int32), h_pre[:, :-1, :], 0,
+                mtp_k, mtp_v, cos_tbl, sin_tbl, priming_only=True,
+            )
+            mx.eval(mtp_k, mtp_v)
+            h_cut_last = h_pre[:, -1:, :]
+            self._prefix_cache = {
+                "pids": list(pids[:prefix_cut]),
+                "k": [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for kf in k_flat],
+                "v": [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for vf in v_flat],
+                "S": [mx.array(s) for s in S_states],
+                "conv": [mx.array(c) for c in conv_hist],
+                "mtp_k": mtp_k[:, :, : prefix_cut - 1, :],
+                "mtp_v": mtp_v[:, :, : prefix_cut - 1, :],
+                "h_last": h_cut_last,
+            }
+            mx.eval(self._prefix_cache["k"], self._prefix_cache["v"], self._prefix_cache["mtp_k"], self._prefix_cache["mtp_v"], h_cut_last)
+            del h_pre
+
+            lg0, h_tail = tb._prefill_one_into_slot(
+                pids[prefix_cut:], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                return_all_hidden=True, cancel_event=cancel_event, start_pos=prefix_cut,
+            )
+            mtp_start_pos = prefix_cut - 1
+            mtp_tok_ids_tail = pids[prefix_cut:]
+            h_mtp_tail = mx.concatenate([h_cut_last, h_tail], axis=1)
+            del h_tail
+        else:
+            lg0, h_pref = tb._prefill_one_into_slot(
+                pids, 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                return_all_hidden=True, cancel_event=cancel_event,
+            )
+            mtp_start_pos = 0
+            mtp_tok_ids_tail = pids[1:]
+            h_mtp_tail = h_pref
+
+        return lg0, mtp_start_pos, mtp_tok_ids_tail, h_mtp_tail, pc_hit, S_states, conv_hist
+
+    def _grow_kv_flat_buffers(
+        self,
+        k_flat: list[Any],
+        v_flat: list[Any],
+        mtp_k_flat: Any,
+        mtp_v_flat: Any,
+        old_cap: int,
+        new_cap: int,
+    ) -> tuple[list[Any], list[Any], Any, Any]:
+        """Dynamically grows flat `[N_KV_HEADS * cap, ATTN_HD]` KV buffers from `old_cap` to `new_cap`."""
+        mx = self.mx
+        ext = new_cap - old_cap
+        z_ext = mx.zeros((1, N_KV_HEADS, ext, ATTN_HD), dtype=self.act_dtype)
+        nk = [
+            mx.concatenate([kf.reshape(1, N_KV_HEADS, old_cap, ATTN_HD), z_ext], axis=2).reshape(N_KV_HEADS * new_cap, ATTN_HD)
+            for kf in k_flat
+        ]
+        nv = [
+            mx.concatenate([vf.reshape(1, N_KV_HEADS, old_cap, ATTN_HD), z_ext], axis=2).reshape(N_KV_HEADS * new_cap, ATTN_HD)
+            for vf in v_flat
+        ]
+        nmk = mx.concatenate([mtp_k_flat.reshape(1, N_KV_HEADS, old_cap, ATTN_HD), z_ext], axis=2).reshape(N_KV_HEADS * new_cap, ATTN_HD)
+        nmv = mx.concatenate([mtp_v_flat.reshape(1, N_KV_HEADS, old_cap, ATTN_HD), z_ext], axis=2).reshape(N_KV_HEADS * new_cap, ATTN_HD)
+        mx.eval(nk, nv, nmk, nmv)
+        return nk, nv, nmk, nmv
+
     def generate_b1_speculative_k1_fused_greedy(
         self,
         prompt: str,
@@ -795,40 +975,42 @@ class MtpSph15MetalSpecEngine:
         Zero-Mid-Sync Single-Graph Fused K=1 Greedy Self-Speculative Decoding:
           - Runs Verify(2) + GPU mx.where DeltaNet Commit + Causal MTP(2->1) in ONE GPU eval per step!
           - 100% BIT-IDENTICAL to non-speculative greedy decoding (`Sph15MetalTurboEngine`).
+          - Supports Prefix Cache, dynamic KV growth (`kv_cap`), live streaming, `stop`, and `cancel_event`.
         """
         mx = self.mx
         tb = self.turbo
         mp = self.mtp
         pids = tb.tok.encode(prompt, add_special_tokens=False).ids
         Tp = len(pids)
-        max_seq = Tp + max_new_tokens + 16
+        max_seq = Tp + max_new_tokens + 24
+        kv_cap = min(max_seq, ((Tp + 1024 + 1023) // 1024) * 1024)
 
         full_map = {l: i for i, l in enumerate(sorted({3, 7, 11, 15, 19, 23, 27, 31}))}
         dn_map = {l: i for i, l in enumerate(l for l in range(32) if l not in full_map)}
 
-        k_flat = [mx.zeros((N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
-        v_flat = [mx.zeros((N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
+        k_flat = [mx.zeros((N_KV_HEADS * kv_cap, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
+        v_flat = [mx.zeros((N_KV_HEADS * kv_cap, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
         S_states = [mx.zeros((1, DN_VAL_HEADS, DN_HD, DN_HD), dtype=mx.float32) for _ in range(len(dn_map))]
         conv_hist = [mx.zeros((1, 3, 8192), dtype=self.act_dtype) for _ in range(len(dn_map))]
-        mtp_k_flat = mx.zeros((N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype)
-        mtp_v_flat = mx.zeros((N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype)
+        mtp_k_init = mx.zeros((1, N_KV_HEADS, kv_cap, ATTN_HD), dtype=self.act_dtype)
+        mtp_v_init = mx.zeros((1, N_KV_HEADS, kv_cap, ATTN_HD), dtype=self.act_dtype)
         cos_tbl, sin_tbl = tb.get_rope_tables_mx(max_seq + 8) if hasattr(tb, "get_rope_tables_mx") else tb.build_rope_tables_mx(mx, max_seq + 8)
-        mx.eval(k_flat, v_flat, S_states, conv_hist, mtp_k_flat, mtp_v_flat)
+        mx.eval(k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init)
 
         t_pref0 = time.perf_counter()
-        lg0, h_pref = tb._prefill_one_into_slot(
-            pids, 0, k_flat, v_flat, max_seq, S_states, conv_hist, full_map, dn_map,
-            return_all_hidden=True, cancel_event=cancel_event,
+        lg0, mtp_start_pos, mtp_tok_ids_tail, h_mtp_tail, pc_hit, S_states, conv_hist = self._prefill_b1_with_prefix_cache(
+            pids, kv_cap, k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init,
+            full_map, dn_map, cos_tbl, sin_tbl, cancel_event=cancel_event,
         )
         tok_cur = int(np.argmax(lg0))
         if (tok_cur in STOP_IDS) and not ignore_eos:
-            del k_flat, v_flat, S_states, conv_hist, mtp_k_flat, mtp_v_flat, h_pref
+            del k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init, h_mtp_tail
             mx.clear_cache()
             return {
                 "text": "", "gen_ids": [], "total_tokens": 0, "think_tokens": 0,
                 "decode_tokens": 0, "prefill_s": time.perf_counter() - t_pref0, "decode_s": 0.0,
                 "decode_tok_s": 0.0, "closed_think": False, "hit_eos": True, "stop_reason": "stop",
-                "cancelled": False, "draft_steps": 1,
+                "cancelled": False, "draft_steps": 1, "prefix_cache_hit": pc_hit,
                 "mtp_accepted": 0, "mtp_drafted": 0, "mtp_accept_rate": 0.0, "avg_toks_per_step": 0.0,
                 "mtp_near_close_acc": 0, "mtp_near_close_tot": 0,
             }
@@ -839,32 +1021,35 @@ class MtpSph15MetalSpecEngine:
         think_toks = 1 if closed_th else 0
         hit_eos = False
         cancelled = False
-        if push_em():
-            hit_eos = True
+        if push_em() or max_new_tokens <= 1:
+            if st_em["stopped"]:
+                hit_eos = True
             flush_em()
-            del k_flat, v_flat, S_states, conv_hist, mtp_k_flat, mtp_v_flat, h_pref
+            del k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init, h_mtp_tail
             mx.clear_cache()
             return {
-                "text": st_em["acc"], "gen_ids": gen_ids, "total_tokens": len(gen_ids),
+                "text": st_em["acc"] if st_em["stopped"] else tb.tok.decode(gen_ids, skip_special_tokens=False),
+                "gen_ids": gen_ids, "total_tokens": len(gen_ids),
                 "think_tokens": think_toks if closed_th else len(gen_ids),
                 "decode_tokens": 0, "prefill_s": time.perf_counter() - t_pref0, "decode_s": 0.0,
-                "decode_tok_s": 0.0, "closed_think": closed_th, "hit_eos": True, "stop_reason": "stop",
-                "cancelled": False, "draft_steps": 1,
+                "decode_tok_s": 0.0, "closed_think": closed_th, "hit_eos": hit_eos,
+                "stop_reason": "stop" if hit_eos else "length", "cancelled": False,
+                "draft_steps": 1, "prefix_cache_hit": pc_hit,
                 "mtp_accepted": 0, "mtp_drafted": 0, "mtp_accept_rate": 0.0, "avg_toks_per_step": 0.0,
                 "mtp_near_close_acc": 0, "mtp_near_close_tot": 0,
             }
 
-        mtp_k_init = mtp_k_flat.reshape(1, N_KV_HEADS, max_seq, ATTN_HD)
-        mtp_v_init = mtp_v_flat.reshape(1, N_KV_HEADS, max_seq, ATTN_HD)
-        lg_m0 = self._mtp_forward_step(mx.array(pids[1:] + [tok_cur], dtype=mx.int32), h_pref, 0, mtp_k_init, mtp_v_init, cos_tbl, sin_tbl)
-        mtp_k_flat = mtp_k_init.reshape(N_KV_HEADS * max_seq, ATTN_HD)
-        mtp_v_flat = mtp_v_init.reshape(N_KV_HEADS * max_seq, ATTN_HD)
+        lg_m0 = self._mtp_forward_step(
+            mx.array(mtp_tok_ids_tail + [tok_cur], dtype=mx.int32), h_mtp_tail, mtp_start_pos,
+            mtp_k_init, mtp_v_init, cos_tbl, sin_tbl,
+        )
+        mtp_k_flat = mtp_k_init.reshape(N_KV_HEADS * kv_cap, ATTN_HD)
+        mtp_v_flat = mtp_v_init.reshape(N_KV_HEADS * kv_cap, ATTN_HD)
+        del mtp_k_init, mtp_v_init
         d0_mx = mx.argmax(lg_m0, axis=-1).astype(mx.int32).reshape(1)
         tok_pair = mx.concatenate([mx.array([tok_cur], dtype=mx.int32), d0_mx], axis=0)
         mx.eval(tok_pair, mtp_k_flat, mtp_v_flat)
-        del h_pref
-        gc.collect()
-        mx.clear_cache()
+        del h_mtp_tail
         prefill_s = time.perf_counter() - t_pref0
 
         zero_bf16 = mx.array(0.0, dtype=self.act_dtype)
@@ -872,13 +1057,12 @@ class MtpSph15MetalSpecEngine:
         one_i32 = mx.array([1], dtype=mx.int32)
         two_i32 = mx.array([2], dtype=mx.int32)
         ar2 = mx.array([0, 1], dtype=mx.int32)
-        h_base = (mx.arange(N_KV_HEADS, dtype=mx.int32) * max_seq)[:, None]
-        ar_seq = mx.arange(max_seq, dtype=mx.int32)[None, :]
+        h_base = (mx.arange(N_KV_HEADS, dtype=mx.int32) * kv_cap)[:, None]
+        ar_seq = mx.arange(kv_cap, dtype=mx.int32)[None, :]
         rope_off_mx = mx.array([self.rope_offset], dtype=mx.int32)
 
-        def _submit_k1_step(step_num: int, tok_p, pos_m, S_in, ch_in):
+        def _submit_k1_step(tot_kv: int, tok_p, pos_m, S_in, ch_in):
             nonlocal mtp_k_flat, mtp_v_flat
-            tot_kv = min(max_seq, Tp + 2 * step_num + 2)
             idx2 = pos_m + ar2  # [2] GPU int32
             fidx = (h_base + idx2[None, :]).reshape(-1)  # [8]
             cp = cos_tbl[idx2][None, None, :, :]
@@ -899,8 +1083,8 @@ class MtpSph15MetalSpecEngine:
                     q, k, v, gs = self._fullattn_qkv_2tok_prep(qkv, lp["qn"], lp["kn"], cp, sp_r)
                     k_flat[fi][fidx] = k.reshape(-1, ATTN_HD)
                     v_flat[fi][fidx] = v.reshape(-1, ATTN_HD)
-                    kv_k_v = k_flat[fi].reshape(1, N_KV_HEADS, max_seq, ATTN_HD)[:, :, :tot_kv, :]
-                    kv_v_v = v_flat[fi].reshape(1, N_KV_HEADS, max_seq, ATTN_HD)[:, :, :tot_kv, :]
+                    kv_k_v = k_flat[fi].reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
+                    kv_v_v = v_flat[fi].reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
                     att = mx.fast.scaled_dot_product_attention(q, kv_k_v, kv_v_v, scale=ATTN_SCALE, mask=mk)
                     att = att.transpose(0, 2, 1, 3).reshape(1, 2, D_MODEL) * gs
                     ya = tb.qmm_rot_in(tb._rot64_only(att, tb.h64_mx), lp["wo"])
@@ -937,8 +1121,8 @@ class MtpSph15MetalSpecEngine:
             mq, mk_m, mv_m, mgs = self._fullattn_qkv_2tok_prep(tb.qmm_rot_in(xmr, mp["w_qkv"]), mp["qn"], mp["kn"], cp_m, sp_m)
             mtp_k_flat[fidx] = mk_m.reshape(-1, ATTN_HD)
             mtp_v_flat[fidx] = mv_m.reshape(-1, ATTN_HD)
-            mk_v = mtp_k_flat.reshape(1, N_KV_HEADS, max_seq, ATTN_HD)[:, :, :tot_kv, :]
-            mv_v = mtp_v_flat.reshape(1, N_KV_HEADS, max_seq, ATTN_HD)[:, :, :tot_kv, :]
+            mk_v = mtp_k_flat.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
+            mv_v = mtp_v_flat.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
             matt = mx.fast.scaled_dot_product_attention(mq, mk_v, mv_v, scale=ATTN_SCALE, mask=mk)
             matt = matt.transpose(0, 2, 1, 3).reshape(1, 2, D_MODEL) * mgs
             u = u + tb.qmm_rot_in(tb._rot64_only(matt, tb.h64_mx), mp["wo"])
@@ -956,6 +1140,7 @@ class MtpSph15MetalSpecEngine:
 
         t_dec0 = time.perf_counter()
         pos_mx = mx.array([Tp], dtype=mx.int32)
+        pos_cpu = Tp
         mtp_accepted = 0
         mtp_drafted = 0
         verify_steps = 0
@@ -963,23 +1148,26 @@ class MtpSph15MetalSpecEngine:
         near_close_tot = 0
 
         if len(gen_ids) < max_new_tokens and (cancel_event is None or not cancel_event.is_set()):
-            step_submitted = 1
-            pend_meta, tok_pair, pos_mx, S_states, conv_hist = _submit_k1_step(step_submitted, tok_pair, pos_mx, S_states, conv_hist)
+            pend_meta, tok_pair, pos_mx, S_states, conv_hist = _submit_k1_step(min(kv_cap, pos_cpu + 4), tok_pair, pos_mx, S_states, conv_hist)
             while len(gen_ids) < max_new_tokens:
                 if cancel_event is not None and cancel_event.is_set():
                     cancelled = True
                     break
-                # Pipeline next GPU step BEFORE waiting on `pend_meta` whenever >= 3 tokens remain!
-                can_pipe = (len(gen_ids) + 2 < max_new_tokens) and (cancel_event is None or not cancel_event.is_set())
+                # Pipeline next GPU step BEFORE waiting on `pend_meta` whenever KV capacity & token budget permit!
+                can_pipe = (
+                    (len(gen_ids) + 2 < max_new_tokens)
+                    and (pos_cpu + 6 <= kv_cap)
+                    and (cancel_event is None or not cancel_event.is_set())
+                )
                 if can_pipe:
-                    step_submitted += 1
-                    nxt_meta, tok_pair, pos_mx, S_states, conv_hist = _submit_k1_step(step_submitted, tok_pair, pos_mx, S_states, conv_hist)
+                    nxt_meta, tok_pair, pos_mx, S_states, conv_hist = _submit_k1_step(min(kv_cap, pos_cpu + 6), tok_pair, pos_mx, S_states, conv_hist)
                 else:
                     nxt_meta = None
 
                 t0_v, t1_v, dp_v, acc_v = pend_meta.tolist()
                 verify_steps += 1
                 mtp_drafted += 1
+                pos_cpu += 2 if acc_v else 1
                 is_cl = (t0_v == THINK_CLOSE_ID or dp_v == THINK_CLOSE_ID)
                 if is_cl:
                     near_close_tot += 1
@@ -1029,8 +1217,15 @@ class MtpSph15MetalSpecEngine:
                 if nxt_meta is not None:
                     pend_meta = nxt_meta
                 else:
-                    step_submitted += 1
-                    pend_meta, tok_pair, pos_mx, S_states, conv_hist = _submit_k1_step(step_submitted, tok_pair, pos_mx, S_states, conv_hist)
+                    if pos_cpu + 6 > kv_cap and kv_cap < max_seq:
+                        new_cap = min(max_seq, max(pos_cpu + 1024, kv_cap * 2))
+                        k_flat, v_flat, mtp_k_flat, mtp_v_flat = self._grow_kv_flat_buffers(
+                            k_flat, v_flat, mtp_k_flat, mtp_v_flat, kv_cap, new_cap
+                        )
+                        kv_cap = new_cap
+                        h_base = (mx.arange(N_KV_HEADS, dtype=mx.int32) * kv_cap)[:, None]
+                        ar_seq = mx.arange(kv_cap, dtype=mx.int32)[None, :]
+                    pend_meta, tok_pair, pos_mx, S_states, conv_hist = _submit_k1_step(min(kv_cap, pos_cpu + 4), tok_pair, pos_mx, S_states, conv_hist)
 
         flush_em()
         decode_s = max(1e-6, time.perf_counter() - t_dec0)
@@ -1052,6 +1247,392 @@ class MtpSph15MetalSpecEngine:
             "stop_reason": "stop" if (hit_eos or st_em["stopped"]) else ("cancelled" if cancelled else "length"),
             "cancelled": cancelled,
             "draft_steps": 1,
+            "prefix_cache_hit": pc_hit,
+            "mtp_accepted": mtp_accepted,
+            "mtp_drafted": mtp_drafted,
+            "mtp_accept_rate": round(mtp_accepted / max(1, mtp_drafted), 4),
+            "avg_toks_per_step": round(dec_tokens / max(1, verify_steps), 3),
+            "mtp_near_close_acc": near_close_acc,
+            "mtp_near_close_tot": near_close_tot,
+        }
+
+    def generate_b1_speculative_k1_fused_stochastic(
+        self,
+        prompt: str,
+        max_new_tokens: int = 8192,
+        ignore_eos: bool = False,
+        temperature: float = 0.60,
+        top_p: float = 0.95,
+        top_k: int = 20,
+        presence_penalty: float = 0.75,
+        seed: int = 42,
+        stop: list[str] | None = None,
+        on_token: Any = None,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        """
+        Zero-Mid-Sync Single-Graph Fused K=1 Stochastic Self-Speculative Decoding (Metal / MLX):
+          - Runs Verify(2) + exact GPU presence_penalty mask + GPU top_k/top_p + exact GPU Leviathan-Chen
+            rejection & residual sampling + GPU mx.where DeltaNet Commit + Causal MTP(2->1) in ONE
+            `mx.async_eval` pipelined GPU graph per step!
+          - Eliminates the 2x synchronous `mx.eval` + NumPy CPU stalls in the production sampling regime
+            (`T=0.60, pp=0.75, top_p=0.95, top_k=20`).
+        """
+        mx = self.mx
+        tb = self.turbo
+        mp = self.mtp
+        mx.random.seed(int(seed))
+        pids = tb.tok.encode(prompt, add_special_tokens=False).ids
+        Tp = len(pids)
+        max_seq = Tp + max_new_tokens + 24
+        kv_cap = min(max_seq, ((Tp + 1024 + 1023) // 1024) * 1024)
+
+        full_map = {l: i for i, l in enumerate(sorted({3, 7, 11, 15, 19, 23, 27, 31}))}
+        dn_map = {l: i for i, l in enumerate(l for l in range(32) if l not in full_map)}
+
+        k_flat = [mx.zeros((N_KV_HEADS * kv_cap, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
+        v_flat = [mx.zeros((N_KV_HEADS * kv_cap, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
+        S_states = [mx.zeros((1, DN_VAL_HEADS, DN_HD, DN_HD), dtype=mx.float32) for _ in range(len(dn_map))]
+        conv_hist = [mx.zeros((1, 3, 8192), dtype=self.act_dtype) for _ in range(len(dn_map))]
+        mtp_k_init = mx.zeros((1, N_KV_HEADS, kv_cap, ATTN_HD), dtype=self.act_dtype)
+        mtp_v_init = mx.zeros((1, N_KV_HEADS, kv_cap, ATTN_HD), dtype=self.act_dtype)
+        cos_tbl, sin_tbl = tb.get_rope_tables_mx(max_seq + 8) if hasattr(tb, "get_rope_tables_mx") else tb.build_rope_tables_mx(mx, max_seq + 8)
+        mx.eval(k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init)
+
+        t_pref0 = time.perf_counter()
+        lg0, mtp_start_pos, mtp_tok_ids_tail, h_mtp_tail, pc_hit, S_states, conv_hist = self._prefill_b1_with_prefix_cache(
+            pids, kv_cap, k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init,
+            full_map, dn_map, cos_tbl, sin_tbl, cancel_event=cancel_event,
+        )
+
+        vocab_size = int(lg0.shape[-1])
+        k_use = min(max(1, int(top_k)), vocab_size)
+        use_pp = abs(float(presence_penalty)) > 1e-9
+        inv_temp = mx.array(1.0 / max(float(temperature), 1e-8), dtype=mx.float32)
+        top_p_f = mx.array(float(top_p), dtype=mx.float32)
+        pp_f32 = mx.array(float(presence_penalty), dtype=mx.float32)
+        zero_f32 = mx.array(0.0, dtype=mx.float32)
+        one_f32 = mx.array(1.0, dtype=mx.float32)
+        eps_f32 = mx.array(1e-12, dtype=mx.float32)
+        eps_div = mx.array(1e-30, dtype=mx.float32)
+        k_max_i32 = mx.array(k_use - 1, dtype=mx.int32)
+
+        def _gpu_sample_from_sorted(ids_s, probs_s, u_val):
+            cdf = mx.cumsum(probs_s, axis=0)
+            pick = mx.minimum(mx.sum((cdf <= u_val).astype(mx.int32)), k_max_i32)
+            return ids_s[pick]
+
+        def _gpu_topk_dist(logits_1d, sm_vec):
+            lg = logits_1d.reshape(-1).astype(mx.float32)
+            if use_pp:
+                lg = lg - sm_vec
+            part_idx = mx.argpartition(-lg, k_use - 1)[:k_use]
+            part_val = mx.take_along_axis(lg, part_idx, axis=0)
+            ord_i = mx.argsort(-part_val)
+            ids_s = mx.take_along_axis(part_idx, ord_i, axis=0).astype(mx.int32)
+            val_s = mx.take_along_axis(part_val, ord_i, axis=0)
+            p_raw = mx.softmax((val_s - val_s[0]) * inv_temp, axis=0)
+            if 0.0 < float(top_p) < 1.0:
+                cs_excl = mx.cumsum(p_raw, axis=0) - p_raw
+                p_m = mx.where(cs_excl < top_p_f, p_raw, zero_f32)
+                p_m = p_m / mx.maximum(mx.sum(p_m), eps_f32)
+            else:
+                p_m = p_raw
+            return ids_s, p_m
+
+        seen_mask = mx.zeros((vocab_size,), dtype=mx.float32)
+        lg0_mx = mx.array(lg0, dtype=mx.float32)
+        t0_ids, t0_p = _gpu_topk_dist(lg0_mx, seen_mask)
+        t0_mx = _gpu_sample_from_sorted(t0_ids, t0_p, mx.random.uniform(shape=()))
+        tok_cur = int(t0_mx.item())
+
+        if (tok_cur in STOP_IDS) and not ignore_eos:
+            del k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init, h_mtp_tail, seen_mask
+            mx.clear_cache()
+            return {
+                "text": "", "gen_ids": [], "total_tokens": 0, "think_tokens": 0,
+                "decode_tokens": 0, "prefill_s": time.perf_counter() - t_pref0, "decode_s": 0.0,
+                "decode_tok_s": 0.0, "closed_think": False, "hit_eos": True, "stop_reason": "stop",
+                "cancelled": False, "draft_steps": 1, "prefix_cache_hit": pc_hit,
+                "mtp_accepted": 0, "mtp_drafted": 0, "mtp_accept_rate": 0.0, "avg_toks_per_step": 0.0,
+                "mtp_near_close_acc": 0, "mtp_near_close_tot": 0,
+            }
+
+        gen_ids = [tok_cur]
+        if use_pp:
+            seen_mask = seen_mask.at[t0_mx].add(pp_f32 - seen_mask[t0_mx])
+        st_em, push_em, flush_em = self._make_stream_emitter(gen_ids, stop, on_token)
+        closed_th = (tok_cur == THINK_CLOSE_ID)
+        think_toks = 1 if closed_th else 0
+        hit_eos = False
+        cancelled = False
+        if push_em() or max_new_tokens <= 1:
+            if st_em["stopped"]:
+                hit_eos = True
+            flush_em()
+            del k_flat, v_flat, S_states, conv_hist, mtp_k_init, mtp_v_init, h_mtp_tail, seen_mask
+            mx.clear_cache()
+            return {
+                "text": st_em["acc"] if st_em["stopped"] else tb.tok.decode(gen_ids, skip_special_tokens=False),
+                "gen_ids": gen_ids, "total_tokens": len(gen_ids),
+                "think_tokens": think_toks if closed_th else len(gen_ids),
+                "decode_tokens": 0, "prefill_s": time.perf_counter() - t_pref0, "decode_s": 0.0,
+                "decode_tok_s": 0.0, "closed_think": closed_th, "hit_eos": hit_eos,
+                "stop_reason": "stop" if hit_eos else "length", "cancelled": False,
+                "draft_steps": 1, "prefix_cache_hit": pc_hit,
+                "mtp_accepted": 0, "mtp_drafted": 0, "mtp_accept_rate": 0.0, "avg_toks_per_step": 0.0,
+                "mtp_near_close_acc": 0, "mtp_near_close_tot": 0,
+            }
+
+        lg_m0 = self._mtp_forward_step(
+            mx.array(mtp_tok_ids_tail + [tok_cur], dtype=mx.int32), h_mtp_tail, mtp_start_pos,
+            mtp_k_init, mtp_v_init, cos_tbl, sin_tbl,
+        )
+        mtp_k_flat = mtp_k_init.reshape(N_KV_HEADS * kv_cap, ATTN_HD)
+        mtp_v_flat = mtp_v_init.reshape(N_KV_HEADS * kv_cap, ATTN_HD)
+        del mtp_k_init, mtp_v_init
+        q_ids_prev, q_probs_prev = _gpu_topk_dist(lg_m0, seen_mask)
+        d0_mx = _gpu_sample_from_sorted(q_ids_prev, q_probs_prev, mx.random.uniform(shape=())).reshape(1)
+        tok_pair = mx.concatenate([mx.array([tok_cur], dtype=mx.int32), d0_mx], axis=0)
+        mx.eval(tok_pair, q_ids_prev, q_probs_prev, seen_mask, mtp_k_flat, mtp_v_flat)
+        del h_mtp_tail
+        prefill_s = time.perf_counter() - t_pref0
+
+        zero_bf16 = mx.array(0.0, dtype=self.act_dtype)
+        ninf_bf16 = mx.array(self._neg_inf_val, dtype=self.act_dtype)
+        one_i32 = mx.array([1], dtype=mx.int32)
+        two_i32 = mx.array([2], dtype=mx.int32)
+        ar2 = mx.array([0, 1], dtype=mx.int32)
+        h_base = (mx.arange(N_KV_HEADS, dtype=mx.int32) * kv_cap)[:, None]
+        ar_seq = mx.arange(kv_cap, dtype=mx.int32)[None, :]
+        rope_off_mx = mx.array([self.rope_offset], dtype=mx.int32)
+
+        def _submit_k1_stoch_step(tot_kv: int, tok_p, q_ids_in, q_probs_in, sm_in, pos_m, S_in, ch_in):
+            nonlocal mtp_k_flat, mtp_v_flat
+            idx2 = pos_m + ar2
+            fidx = (h_base + idx2[None, :]).reshape(-1)
+            cp = cos_tbl[idx2][None, None, :, :]
+            sp_r = sin_tbl[idx2][None, None, :, :]
+            mk = mx.where(ar_seq[:, :tot_kv] <= idx2[:, None], zero_bf16, ninf_bf16)[None, None, :, :]
+
+            h_s = tb.embed_lookup(tok_p)[None, :, :]
+            S1_l = [None] * len(dn_map)
+            c1_l = [None] * len(dn_map)
+            S2_l = [None] * len(dn_map)
+            c2_l = [None] * len(dn_map)
+
+            for l, lp in enumerate(tb.layers):
+                x, xr = tb._rms_rot64(h_s, lp["in_ln"], tb.h64_mx)
+                if lp["is_full"]:
+                    fi = full_map[l]
+                    qkv = tb.qmm_rot_in(xr, lp["w_qkv"])
+                    q, k, v, gs = self._fullattn_qkv_2tok_prep(qkv, lp["qn"], lp["kn"], cp, sp_r)
+                    k_flat[fi][fidx] = k.reshape(-1, ATTN_HD)
+                    v_flat[fi][fidx] = v.reshape(-1, ATTN_HD)
+                    kv_k_v = k_flat[fi].reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
+                    kv_v_v = v_flat[fi].reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
+                    att = mx.fast.scaled_dot_product_attention(q, kv_k_v, kv_v_v, scale=ATTN_SCALE, mask=mk)
+                    att = att.transpose(0, 2, 1, 3).reshape(1, 2, D_MODEL) * gs
+                    ya = tb.qmm_rot_in(tb._rot64_only(att, tb.h64_mx), lp["wo"])
+                else:
+                    di = dn_map[l]
+                    qkvz = tb.qmm_rot_in(xr, lp["w_qkvz"])
+                    ab = mx.matmul(x, lp["w_ab_T"])
+                    S1, c1, S2, c2, gated = self._deltanet_verify2_fused(
+                        qkvz, ab, ch_in[di], lp["cw"], lp["dt_b"], lp["neg_exp_A"], S_in[di], lp["la_n"]
+                    )
+                    S1_l[di], c1_l[di], S2_l[di], c2_l[di] = S1, c1, S2, c2
+                    ya = tb.qmm_rot_in(tb._rot64_only(gated, tb.h64_mx), lp["wout"])
+                h_s = h_s + ya
+                _, xfr = tb._rms_rot64(h_s, lp["po_ln"], tb.h64_mx)
+                h_s = h_s + self.wdown_2tok_or_any(tb._swiglu_act(tb.qmm_rot_in(xfr, lp["w_gu"])), lp["wd"])
+
+            _, hlr = tb._rms_rot64_f32(h_s, tb.final_ln, tb.h64_f32)
+            logits_2 = tb.qmm_rot_in(hlr[0], tb.lm_head_q)  # [2, V] float32
+            draft_prev = tok_p[1]
+
+            # Exact GPU Leviathan-Chen rejection sampling at pos 0
+            m0_ids, m0_p = _gpu_topk_dist(logits_2[0], sm_in)
+            p_m_d = mx.sum(mx.where(m0_ids == draft_prev, m0_p, zero_f32))
+            p_q_d = mx.sum(mx.where(q_ids_in == draft_prev, q_probs_in, zero_f32))
+            u_acc = mx.random.uniform(shape=())
+            acc_mx = (p_q_d > zero_f32) & (u_acc < mx.minimum(one_f32, p_m_d / mx.maximum(p_q_d, eps_div)))
+
+            # Residual token if rejected: max(0, p_m - p_q) over exact top_k sparse supports
+            match_mq = (m0_ids[:, None] == q_ids_in[None, :])
+            q_on_m0 = mx.sum(mx.where(match_mq, q_probs_in[None, :], zero_f32), axis=1)
+            res_w = mx.maximum(zero_f32, m0_p - q_on_m0)
+            res_sum = mx.sum(res_w)
+            res_p = mx.where(res_sum > eps_f32, res_w / mx.maximum(res_sum, eps_f32), m0_p)
+            tok_corr = _gpu_sample_from_sorted(m0_ids, res_p, mx.random.uniform(shape=()))
+
+            # Bonus token at pos 1 (with exact presence_penalty including draft_prev)
+            if use_pp:
+                sm_plus_d = sm_in.at[draft_prev].add(pp_f32 - sm_in[draft_prev])
+            else:
+                sm_plus_d = sm_in
+            m1_ids, m1_p = _gpu_topk_dist(logits_2[1], sm_plus_d)
+            tok_bonus = _gpu_sample_from_sorted(m1_ids, m1_p, mx.random.uniform(shape=()))
+
+            tok_emit0 = mx.where(acc_mx, draft_prev, tok_corr)
+            tok_emit1 = tok_bonus
+            if use_pp:
+                sm_a = sm_in.at[tok_emit0].add(pp_f32 - sm_in[tok_emit0])
+                sm_nxt = sm_a.at[tok_emit1].add(mx.where(acc_mx, pp_f32 - sm_a[tok_emit1], zero_f32))
+            else:
+                sm_nxt = sm_in
+
+            S_nxt = [mx.where(acc_mx, S2_l[di], S1_l[di]) for di in range(len(dn_map))]
+            c_nxt = [mx.where(acc_mx, c2_l[di], c1_l[di]) for di in range(len(dn_map))]
+
+            top2_mtp = mx.stack([tok_emit0, tok_emit1], axis=0)
+            emb_m = tb.embed_lookup(top2_mtp)[None, :, :]
+            _, er = tb._rms_rot64(emb_m, mp["pre_emb_ln"], tb.h64_mx)
+            _, hr = tb._rms_rot64(h_s, mp["pre_hid_ln"], tb.h64_mx)
+            fc_in = mx.concatenate([er, hr], axis=-1) if self.emb_first else mx.concatenate([hr, er], axis=-1)
+            u = tb.qmm_rot_in(fc_in, mp["fc"])
+            _, xmr = tb._rms_rot64(u, mp["in_ln"], tb.h64_mx)
+            idx2_m = idx2 + rope_off_mx
+            cp_m = cos_tbl[idx2_m][None, None, :, :]
+            sp_m = sin_tbl[idx2_m][None, None, :, :]
+            mq, mk_m, mv_m, mgs = self._fullattn_qkv_2tok_prep(tb.qmm_rot_in(xmr, mp["w_qkv"]), mp["qn"], mp["kn"], cp_m, sp_m)
+            mtp_k_flat[fidx] = mk_m.reshape(-1, ATTN_HD)
+            mtp_v_flat[fidx] = mv_m.reshape(-1, ATTN_HD)
+            mk_v = mtp_k_flat.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
+            mv_v = mtp_v_flat.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :tot_kv, :]
+            matt = mx.fast.scaled_dot_product_attention(mq, mk_v, mv_v, scale=ATTN_SCALE, mask=mk)
+            matt = matt.transpose(0, 2, 1, 3).reshape(1, 2, D_MODEL) * mgs
+            u = u + tb.qmm_rot_in(tb._rot64_only(matt, tb.h64_mx), mp["wo"])
+            _, xmfr = tb._rms_rot64(u, mp["po_ln"], tb.h64_mx)
+            u = u + self.wdown_2tok_or_any(tb._swiglu_act(tb.qmm_rot_in(xmfr, mp["w_gu"])), mp["wd"])
+            u_pick = mx.where(acc_mx, u[:, 1:2, :], u[:, 0:1, :])
+            _, mlr = tb._rms_rot64(u_pick, mp["norm"], tb.h64_mx)
+            logits_mtp = tb.qmm_rot_in(mlr[:, 0, :], tb.lm_head_q)
+            q_ids_nxt, q_probs_nxt = _gpu_topk_dist(logits_mtp, sm_nxt)
+            nxt_draft = _gpu_sample_from_sorted(q_ids_nxt, q_probs_nxt, mx.random.uniform(shape=())).reshape(1)
+
+            nxt_cur = mx.where(acc_mx, tok_emit1, tok_emit0).reshape(1)
+            tok_p_nxt = mx.concatenate([nxt_cur, nxt_draft], axis=0)
+            pos_nxt = pos_m + mx.where(acc_mx, two_i32, one_i32)
+            meta_o = mx.stack([tok_emit0, tok_emit1, draft_prev, acc_mx.astype(mx.int32)], axis=0)
+            mx.async_eval(meta_o, tok_p_nxt, q_ids_nxt, q_probs_nxt, sm_nxt, pos_nxt, S_nxt, c_nxt, k_flat, v_flat, mtp_k_flat, mtp_v_flat)
+            return meta_o, tok_p_nxt, q_ids_nxt, q_probs_nxt, sm_nxt, pos_nxt, S_nxt, c_nxt
+
+        t_dec0 = time.perf_counter()
+        pos_mx = mx.array([Tp], dtype=mx.int32)
+        pos_cpu = Tp
+        mtp_accepted = 0
+        mtp_drafted = 0
+        verify_steps = 0
+        near_close_acc = 0
+        near_close_tot = 0
+
+        if len(gen_ids) < max_new_tokens and (cancel_event is None or not cancel_event.is_set()):
+            pend_meta, tok_pair, q_ids_prev, q_probs_prev, seen_mask, pos_mx, S_states, conv_hist = _submit_k1_stoch_step(
+                min(kv_cap, pos_cpu + 4), tok_pair, q_ids_prev, q_probs_prev, seen_mask, pos_mx, S_states, conv_hist
+            )
+            while len(gen_ids) < max_new_tokens:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    break
+                can_pipe = (
+                    (len(gen_ids) + 2 < max_new_tokens)
+                    and (pos_cpu + 6 <= kv_cap)
+                    and (cancel_event is None or not cancel_event.is_set())
+                )
+                if can_pipe:
+                    nxt_meta, tok_pair, q_ids_prev, q_probs_prev, seen_mask, pos_mx, S_states, conv_hist = _submit_k1_stoch_step(
+                        min(kv_cap, pos_cpu + 6), tok_pair, q_ids_prev, q_probs_prev, seen_mask, pos_mx, S_states, conv_hist
+                    )
+                else:
+                    nxt_meta = None
+
+                t0_v, t1_v, dp_v, acc_v = pend_meta.tolist()
+                verify_steps += 1
+                mtp_drafted += 1
+                pos_cpu += 2 if acc_v else 1
+                is_cl = (t0_v == THINK_CLOSE_ID or dp_v == THINK_CLOSE_ID)
+                if is_cl:
+                    near_close_tot += 1
+                if acc_v:
+                    mtp_accepted += 1
+                    if is_cl:
+                        near_close_acc += 1
+                    if (t0_v in STOP_IDS) and not ignore_eos:
+                        hit_eos = True
+                        break
+                    gen_ids.append(t0_v)
+                    if t0_v == THINK_CLOSE_ID and not closed_th:
+                        closed_th = True
+                        think_toks = len(gen_ids)
+                    if push_em():
+                        hit_eos = True
+                        break
+                    if len(gen_ids) >= max_new_tokens:
+                        break
+                    if (t1_v in STOP_IDS) and not ignore_eos:
+                        hit_eos = True
+                        break
+                    gen_ids.append(t1_v)
+                    if t1_v == THINK_CLOSE_ID and not closed_th:
+                        closed_th = True
+                        think_toks = len(gen_ids)
+                    if push_em():
+                        hit_eos = True
+                        break
+                else:
+                    if (t0_v in STOP_IDS) and not ignore_eos:
+                        hit_eos = True
+                        break
+                    gen_ids.append(t0_v)
+                    if t0_v == THINK_CLOSE_ID and not closed_th:
+                        closed_th = True
+                        think_toks = len(gen_ids)
+                    if push_em():
+                        hit_eos = True
+                        break
+
+                if len(gen_ids) >= max_new_tokens:
+                    break
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    break
+                if nxt_meta is not None:
+                    pend_meta = nxt_meta
+                else:
+                    if pos_cpu + 6 > kv_cap and kv_cap < max_seq:
+                        new_cap = min(max_seq, max(pos_cpu + 1024, kv_cap * 2))
+                        k_flat, v_flat, mtp_k_flat, mtp_v_flat = self._grow_kv_flat_buffers(
+                            k_flat, v_flat, mtp_k_flat, mtp_v_flat, kv_cap, new_cap
+                        )
+                        kv_cap = new_cap
+                        h_base = (mx.arange(N_KV_HEADS, dtype=mx.int32) * kv_cap)[:, None]
+                        ar_seq = mx.arange(kv_cap, dtype=mx.int32)[None, :]
+                    pend_meta, tok_pair, q_ids_prev, q_probs_prev, seen_mask, pos_mx, S_states, conv_hist = _submit_k1_stoch_step(
+                        min(kv_cap, pos_cpu + 4), tok_pair, q_ids_prev, q_probs_prev, seen_mask, pos_mx, S_states, conv_hist
+                    )
+
+        flush_em()
+        decode_s = max(1e-6, time.perf_counter() - t_dec0)
+        dec_tokens = max(0, len(gen_ids) - 1) + (1 if hit_eos else 0)
+        del k_flat, v_flat, S_states, conv_hist, mtp_k_flat, mtp_v_flat, seen_mask
+        mx.clear_cache()
+        txt_final = st_em["acc"] if st_em["stopped"] else tb.tok.decode(gen_ids, skip_special_tokens=False)
+        return {
+            "text": txt_final,
+            "gen_ids": gen_ids,
+            "total_tokens": len(gen_ids),
+            "think_tokens": think_toks if closed_th else len(gen_ids),
+            "decode_tokens": dec_tokens,
+            "prefill_s": prefill_s,
+            "decode_s": decode_s,
+            "decode_tok_s": dec_tokens / decode_s,
+            "closed_think": closed_th,
+            "hit_eos": hit_eos,
+            "stop_reason": "stop" if (hit_eos or st_em["stopped"]) else ("cancelled" if cancelled else "length"),
+            "cancelled": cancelled,
+            "draft_steps": 1,
+            "prefix_cache_hit": pc_hit,
             "mtp_accepted": mtp_accepted,
             "mtp_drafted": mtp_drafted,
             "mtp_accept_rate": round(mtp_accepted / max(1, mtp_drafted), 4),
@@ -1092,6 +1673,20 @@ class MtpSph15MetalSpecEngine:
                 prompt,
                 max_new_tokens=max_new_tokens,
                 ignore_eos=ignore_eos,
+                stop=stop,
+                on_token=on_token,
+                cancel_event=cancel_event,
+            )
+        if K == 1 and (not is_pure_greedy) and (temperature > 1e-7) and (top_k > 0):
+            return self.generate_b1_speculative_k1_fused_stochastic(
+                prompt,
+                max_new_tokens=max_new_tokens,
+                ignore_eos=ignore_eos,
+                temperature=temperature,
+                top_p=top_p,
+                top_k=top_k,
+                presence_penalty=presence_penalty,
+                seed=seed,
                 stop=stop,
                 on_token=on_token,
                 cancel_event=cancel_event,
@@ -1164,119 +1759,10 @@ class MtpSph15MetalSpecEngine:
             return draft_toks, draft_probs
 
         t_pref0 = time.perf_counter()
-        # Exact Single-Session Prefix Cache:
-        # In multi-turn agent loops (Goose/Cline/Bionic), consecutive turns share the exact prefix
-        # up to the final `<|im_start|>assistant\n<think>\n` (~3 tokens). Reusing exact KV + DeltaNet + MTP
-        # state cuts Turn 2..N prefill from ~15s down to ~0.3s with 0.0000 drift!
-        pc = self._prefix_cache
-        pc_hit = (
-            pc is not None
-            and Tp > len(pc["pids"])
-            and pids[: len(pc["pids"])] == pc["pids"]
+        lg0, mtp_start_pos, mtp_tok_ids_tail, h_mtp_tail, pc_hit, S_states, conv_hist = self._prefill_b1_with_prefix_cache(
+            pids, kv_cap, k_flat, v_flat, S_states, conv_hist, mtp_k, mtp_v,
+            full_map, dn_map, cos_tbl, sin_tbl, cancel_event=cancel_event,
         )
-        prefix_cut = (Tp - 3) if Tp >= 516 else 0
-        mtp_start_pos = 0
-        mtp_tok_ids_tail: list[int] = []
-        h_mtp_tail = None
-
-        if pc_hit:
-            P_c = len(pc["pids"])
-            for fi in range(len(full_map)):
-                for h_kv in range(N_KV_HEADS):
-                    r0 = h_kv * kv_cap
-                    k_flat[fi][r0 : r0 + P_c] = pc["k"][fi][0, h_kv]
-                    v_flat[fi][r0 : r0 + P_c] = pc["v"][fi][0, h_kv]
-            S_states = [mx.array(s) for s in pc["S"]]
-            conv_hist = [mx.array(c) for c in pc["conv"]]
-            mtp_k[:, :, : P_c - 1, :] = pc["mtp_k"]
-            mtp_v[:, :, : P_c - 1, :] = pc["mtp_v"]
-            h_prev_last = pc["h_last"]
-            mx.eval(k_flat, v_flat, S_states, conv_hist, mtp_k, mtp_v)
-
-            if prefix_cut > P_c:
-                # Advance prefix cache across new committed turns [P_c .. prefix_cut)
-                _, h_mid = tb._prefill_one_into_slot(
-                    pids[P_c:prefix_cut], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
-                    return_all_hidden=True, cancel_event=cancel_event, start_pos=P_c,
-                )
-                h_mtp_mid = mx.concatenate([h_prev_last, h_mid[:, :-1, :]], axis=1)
-                self._mtp_forward_step(
-                    mx.array(pids[P_c:prefix_cut], dtype=mx.int32), h_mtp_mid, P_c - 1,
-                    mtp_k, mtp_v, cos_tbl, sin_tbl, priming_only=True,
-                )
-                mx.eval(mtp_k, mtp_v)
-                h_cut_last = h_mid[:, -1:, :]
-                self._prefix_cache = {
-                    "pids": list(pids[:prefix_cut]),
-                    "k": [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for kf in k_flat],
-                    "v": [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for vf in v_flat],
-                    "S": [mx.array(s) for s in S_states],
-                    "conv": [mx.array(c) for c in conv_hist],
-                    "mtp_k": mtp_k[:, :, : prefix_cut - 1, :],
-                    "mtp_v": mtp_v[:, :, : prefix_cut - 1, :],
-                    "h_last": h_cut_last,
-                }
-                mx.eval(self._prefix_cache["k"], self._prefix_cache["v"], self._prefix_cache["mtp_k"], self._prefix_cache["mtp_v"], h_cut_last)
-                del h_mid, h_mtp_mid
-
-                lg0, h_tail = tb._prefill_one_into_slot(
-                    pids[prefix_cut:], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
-                    return_all_hidden=True, cancel_event=cancel_event, start_pos=prefix_cut,
-                )
-                mtp_start_pos = prefix_cut - 1
-                mtp_tok_ids_tail = pids[prefix_cut:]
-                h_mtp_tail = mx.concatenate([h_cut_last, h_tail], axis=1)
-                del h_tail
-            else:
-                lg0, h_tail = tb._prefill_one_into_slot(
-                    pids[P_c:], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
-                    return_all_hidden=True, cancel_event=cancel_event, start_pos=P_c,
-                )
-                mtp_start_pos = P_c - 1
-                mtp_tok_ids_tail = pids[P_c:]
-                h_mtp_tail = mx.concatenate([h_prev_last, h_tail], axis=1)
-                del h_tail
-        elif prefix_cut >= 512:
-            # Prime prefix cache on pids[:prefix_cut] (tiny <=512 helper requests never evict active session cache!)
-            _, h_pre = tb._prefill_one_into_slot(
-                pids[:prefix_cut], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
-                return_all_hidden=True, cancel_event=cancel_event, start_pos=0,
-            )
-            self._mtp_forward_step(
-                mx.array(pids[1:prefix_cut], dtype=mx.int32), h_pre[:, :-1, :], 0,
-                mtp_k, mtp_v, cos_tbl, sin_tbl, priming_only=True,
-            )
-            mx.eval(mtp_k, mtp_v)
-            h_cut_last = h_pre[:, -1:, :]
-            self._prefix_cache = {
-                "pids": list(pids[:prefix_cut]),
-                "k": [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for kf in k_flat],
-                "v": [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for vf in v_flat],
-                "S": [mx.array(s) for s in S_states],
-                "conv": [mx.array(c) for c in conv_hist],
-                "mtp_k": mtp_k[:, :, : prefix_cut - 1, :],
-                "mtp_v": mtp_v[:, :, : prefix_cut - 1, :],
-                "h_last": h_cut_last,
-            }
-            mx.eval(self._prefix_cache["k"], self._prefix_cache["v"], self._prefix_cache["mtp_k"], self._prefix_cache["mtp_v"], h_cut_last)
-            del h_pre
-
-            lg0, h_tail = tb._prefill_one_into_slot(
-                pids[prefix_cut:], 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
-                return_all_hidden=True, cancel_event=cancel_event, start_pos=prefix_cut,
-            )
-            mtp_start_pos = prefix_cut - 1
-            mtp_tok_ids_tail = pids[prefix_cut:]
-            h_mtp_tail = mx.concatenate([h_cut_last, h_tail], axis=1)
-            del h_tail
-        else:
-            lg0, h_pref = tb._prefill_one_into_slot(
-                pids, 0, k_flat, v_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
-                return_all_hidden=True, cancel_event=cancel_event,
-            )
-            mtp_start_pos = 0
-            mtp_tok_ids_tail = pids[1:]
-            h_mtp_tail = h_pref
 
         tok_cur, _ = self.sample_fn(
             lg0, temperature=temperature, top_p=top_p, top_k=top_k,

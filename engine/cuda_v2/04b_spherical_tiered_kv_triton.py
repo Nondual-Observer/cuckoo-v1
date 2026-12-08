@@ -726,6 +726,75 @@ class SphericalTieredKVLayer:
                 self.k_tail_buf[dst, :, :rem_t, :].copy_(self.k_tail_buf[src, :, :rem_t, :])
 
     @torch.no_grad()
+    def snapshot_slot(self, slot: int, to_cpu: bool = True) -> dict[str, Any]:
+        """Bit-exact snapshot of committed KV state (stored in CPU RAM when `to_cpu=True` -> 0 VRAM overhead)."""
+        cur_l = int(self.seq_len[slot])
+        snap: dict[str, Any] = {"seq_len": cur_l}
+        if cur_l == 0:
+            return snap
+
+        def _cap(t: torch.Tensor) -> torch.Tensor:
+            return t.detach().to("cpu", non_blocking=False).contiguous() if to_cpu else t.detach().clone()
+
+        sn, rn = self.sink_n, self.recent_n
+        n_s = min(cur_l, sn)
+        snap["sink_k"] = _cap(self.sink_k[slot, :, :n_s, :])
+        snap["sink_v"] = _cap(self.sink_v[slot, :, :n_s, :])
+        n_r = min(max(0, cur_l - sn), rn)
+        if n_r > 0:
+            snap["rec_k"] = _cap(self.rec_k[slot, :, :n_r, :])
+            snap["rec_v"] = _cap(self.rec_v[slot, :, :n_r, :])
+        far_n = max(0, cur_l - sn - rn)
+        if far_n > 0:
+            snap["k_code"] = _cap(self.k_code[slot, :, :far_n, :])
+            snap["k_sc"] = _cap(self.k_sc[slot, :, :far_n, :])
+            snap["v_code"] = _cap(self.v_code[slot, :, :far_n, :])
+            snap["v_sc"] = _cap(self.v_sc[slot, :, :far_n, :])
+        if self.k_blk_poles is not None:
+            n_blks = far_n >> 6
+            if n_blks > 0:
+                snap["k_blk_poles"] = _cap(self.k_blk_poles[slot, :, :n_blks, :, :])
+            assert self.k_tail_buf is not None
+            rem_t = far_n & 63
+            if rem_t > 0:
+                snap["k_tail_buf"] = _cap(self.k_tail_buf[slot, :, :rem_t, :])
+        return snap
+
+    @torch.no_grad()
+    def restore_slot(self, slot: int, snap: dict[str, Any]) -> None:
+        """Bit-exact restore of committed KV state from a `snapshot_slot()` dict."""
+        cur_l = int(snap["seq_len"])
+        self.seq_len[slot] = cur_l
+        if cur_l == 0:
+            if self.k_tail_buf is not None:
+                self.k_tail_buf[slot].zero_()
+            return
+        sn, rn = self.sink_n, self.recent_n
+        n_s = min(cur_l, sn)
+        self.sink_k[slot, :, :n_s, :].copy_(snap["sink_k"], non_blocking=True)
+        self.sink_v[slot, :, :n_s, :].copy_(snap["sink_v"], non_blocking=True)
+        n_r = min(max(0, cur_l - sn), rn)
+        if n_r > 0:
+            self.rec_k[slot, :, :n_r, :].copy_(snap["rec_k"], non_blocking=True)
+            self.rec_v[slot, :, :n_r, :].copy_(snap["rec_v"], non_blocking=True)
+        far_n = max(0, cur_l - sn - rn)
+        if far_n > 0:
+            self.k_code[slot, :, :far_n, :].copy_(snap["k_code"], non_blocking=True)
+            self.k_sc[slot, :, :far_n, :].copy_(snap["k_sc"], non_blocking=True)
+            self.v_code[slot, :, :far_n, :].copy_(snap["v_code"], non_blocking=True)
+            self.v_sc[slot, :, :far_n, :].copy_(snap["v_sc"], non_blocking=True)
+        if self.k_blk_poles is not None:
+            n_blks = far_n >> 6
+            if n_blks > 0:
+                self.k_blk_poles[slot, :, :n_blks, :, :].copy_(snap["k_blk_poles"], non_blocking=True)
+            assert self.k_tail_buf is not None
+            rem_t = far_n & 63
+            if rem_t > 0:
+                self.k_tail_buf[slot, :, :rem_t, :].copy_(snap["k_tail_buf"], non_blocking=True)
+            else:
+                self.k_tail_buf[slot].zero_()
+
+    @torch.no_grad()
     def _update_far_anchors(self, slot: int, k_raw_evict: torch.Tensor, f_base: int) -> None:
         """
         Maintain exact 64-token NoPE-192 [64..255] 3-Pole Triad `(c_b, x_1, x_2)` in raw unrotated domain.

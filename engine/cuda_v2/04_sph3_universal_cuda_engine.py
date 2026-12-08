@@ -1094,18 +1094,19 @@ class UniversalSph3CUDAEngine:
                 if self.t4_offload:
                     lm_cpu = True
                 elif self.low_vram_6gb and self.device.type == "cuda":
-                    # Auto policy for 6 GB GPUs:
-                    # - >32K context (e.g., 64K) or native Windows WDDM -> pinned CPU RAM (<= 4.65 GiB VRAM!)
-                    # - <=32K on Linux/WSL2 -> GPU if free VRAM covers lm_head (515 MiB) + MTP + KV + headroom
+                    # Auto policy for 6-8 GB GPUs (e.g. RTX 3050 6GB/8GB):
+                    # - >32K context (e.g., 64K) -> pinned CPU RAM (<= 4.65 GiB VRAM!)
+                    # - <=32K -> GPU if free VRAM covers lm_head (515 MiB) + MTP + KV + OS/WDDM headroom
+                    #   (8 GB Windows cards like RTX 3050 8GB keep lm_head on GPU; 6 GB Windows safely offload to CPU)
                     n_kv_layers_est = len(self.FULL_LAYERS) + (1 if (mtp_path is not None and Path(mtp_path).exists()) else 0)
                     kv_est_mib = n_kv_layers_est * (1.2 + (max_pos_cache / 1024.0) * 1.07)
                     mtp_est_mib = 128.0 if (mtp_path is not None and Path(mtp_path).exists()) else 0.0
-                    need_gpu_mib = 515.0 + mtp_est_mib + kv_est_mib + 55.0 + 240.0
+                    wddm_pad_mib = 600.0 if (sys.platform == "win32") else 0.0
+                    need_gpu_mib = 515.0 + mtp_est_mib + kv_est_mib + 55.0 + 240.0 + wddm_pad_mib
                     free_b, _ = torch.cuda.mem_get_info(self.device)
                     free_mib = free_b / (1024**2)
                     lm_cpu = bool(
                         (max_pos_cache > 32768)
-                        or (sys.platform == "win32")
                         or (free_mib < need_gpu_mib)
                     )
                 else:
@@ -1134,6 +1135,7 @@ class UniversalSph3CUDAEngine:
 
         self._b1_caches: dict[str, Any] | None = None
         self._b1_cache_cfg: tuple[int, str, bool] | None = None
+        self._b1_prefix_cache: dict[str, Any] | None = None
 
         gc.collect()
         if self.device.type == "cuda":
@@ -3248,9 +3250,82 @@ class UniversalSph3CUDAEngine:
         """Explicitly free persistent B=1 caches to reclaim VRAM."""
         self._b1_caches = None
         self._b1_cache_cfg = None
+        self._b1_prefix_cache = None
         gc.collect()
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+
+    @torch.no_grad()
+    def _snapshot_b1_prefix(
+        self,
+        caches: dict[str, Any],
+        pids_prefix: list[int],
+        h_last: torch.Tensor | None,
+        kv_mode: str,
+        use_mtp: bool,
+        to_cpu: bool,
+    ) -> dict[str, Any]:
+        """Bit-exact snapshot of B=1 KV + GDN + MTP prefix state (CPU RAM when `to_cpu=True` -> 0 VRAM overhead)."""
+        pos_len = len(pids_prefix)
+        mtp_len = max(0, pos_len - 1)
+
+        def _cap(t: torch.Tensor) -> torch.Tensor:
+            return t.detach().to("cpu", non_blocking=False).contiguous() if to_cpu else t.detach().clone()
+
+        snap: dict[str, Any] = {
+            "pids": list(pids_prefix),
+            "kv_mode": str(kv_mode),
+            "use_mtp": bool(use_mtp),
+            "dn_S": [_cap(s[0]) for s in caches["dn_S"]],
+            "dn_conv": [_cap(c[0]) for c in caches["dn_conv"]],
+            "h_last": _cap(h_last) if h_last is not None else None,
+        }
+        if caches["kv_layers"] is not None:
+            snap["kv_layers"] = [kvl.snapshot_slot(0, to_cpu=to_cpu) for kvl in caches["kv_layers"]]
+            snap["kv_k"] = None
+            snap["kv_v"] = None
+        else:
+            snap["kv_layers"] = None
+            snap["kv_k"] = [_cap(k[0, :, :pos_len, :]) for k in caches["kv_k"]]
+            snap["kv_v"] = [_cap(v[0, :, :pos_len, :]) for v in caches["kv_v"]]
+        if use_mtp:
+            if caches["mtp_kv"] is not None:
+                snap["mtp_kv"] = caches["mtp_kv"].snapshot_slot(0, to_cpu=to_cpu)
+                snap["mtp_k"] = None
+                snap["mtp_v"] = None
+            elif caches["mtp_k"] is not None and mtp_len > 0:
+                snap["mtp_kv"] = None
+                snap["mtp_k"] = _cap(caches["mtp_k"][0, :, :mtp_len, :])
+                snap["mtp_v"] = _cap(caches["mtp_v"][0, :, :mtp_len, :])
+            else:
+                snap["mtp_kv"] = None
+                snap["mtp_k"] = None
+                snap["mtp_v"] = None
+        return snap
+
+    @torch.no_grad()
+    def _restore_b1_prefix(self, caches: dict[str, Any], snap: dict[str, Any]) -> torch.Tensor | None:
+        """Bit-exact restore of B=1 KV + GDN + MTP prefix state into slot 0."""
+        pos_len = len(snap["pids"])
+        mtp_len = max(0, pos_len - 1)
+        if snap["kv_layers"] is not None and caches["kv_layers"] is not None:
+            for kvl, ks in zip(caches["kv_layers"], snap["kv_layers"]):
+                kvl.restore_slot(0, ks)
+        elif snap["kv_k"] is not None:
+            for fi in range(len(caches["kv_k"])):
+                caches["kv_k"][fi][0, :, :pos_len, :].copy_(snap["kv_k"][fi], non_blocking=True)
+                caches["kv_v"][fi][0, :, :pos_len, :].copy_(snap["kv_v"][fi], non_blocking=True)
+        for di in range(len(caches["dn_S"])):
+            caches["dn_S"][di][0].copy_(snap["dn_S"][di], non_blocking=True)
+            caches["dn_conv"][di][0].copy_(snap["dn_conv"][di], non_blocking=True)
+        if snap.get("use_mtp"):
+            if snap.get("mtp_kv") is not None and caches["mtp_kv"] is not None:
+                caches["mtp_kv"].restore_slot(0, snap["mtp_kv"])
+            elif snap.get("mtp_k") is not None and caches["mtp_k"] is not None and mtp_len > 0:
+                caches["mtp_k"][0, :, :mtp_len, :].copy_(snap["mtp_k"], non_blocking=True)
+                caches["mtp_v"][0, :, :mtp_len, :].copy_(snap["mtp_v"], non_blocking=True)
+        hl = snap.get("h_last")
+        return hl.to(self.device, non_blocking=True) if hl is not None else None
 
     @torch.no_grad()
     def _ensure_b1_caches(self, max_total_len: int, kv_mode: str, use_mtp: bool) -> dict[str, Any]:
@@ -3283,10 +3358,13 @@ class UniversalSph3CUDAEngine:
         use_mtp: bool = False,
         seg_len: int | None = None,
         cancel_event: threading.Event | None = None,
+        start_pos: int = 0,
+        h_prev_last: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
         Outer-segmented prefill across all layers (bit-exact to full-prompt prefill!):
           - Keeps `h` strictly <= `[1, seg_len, D]` (`8 MiB` at `seg_len=1024` vs `512 MiB` at `64K`!).
+          - Supports resuming from `start_pos > 0` with `h_prev_last` for single-session Prefix Caching.
           - Primes MTP incrementally segment-by-segment when `use_mtp=True`, returning `(lg0, h_last [1, 1, D])`.
         """
         Tp = len(pids)
@@ -3295,47 +3373,33 @@ class UniversalSph3CUDAEngine:
         kv_k, kv_v, kv_layers = caches["kv_k"], caches["kv_v"], caches["kv_layers"]
         dn_S, dn_conv = caches["dn_S"], caches["dn_conv"]
 
-        if Tp <= s_len:
-            if use_mtp:
-                lg0, h_all = self.prefill_single(
-                    pids, slot, kv_k, kv_v, dn_S, dn_conv, kv_layers=kv_layers, return_all_h=True, start_pos=0
-                )
-                if Tp > 1:
-                    self.mtp_prefill_single(pids[1:], h_all[:, :-1, :], slot, caches, start_pos=0, priming_only=True)
-                h_last = h_all[:, -1:, :].clone()
-                del h_all
-                return lg0, h_last
-            lg0 = self.prefill_single(
-                pids, slot, kv_k, kv_v, dn_S, dn_conv, kv_layers=kv_layers, return_all_h=False, start_pos=0
-            )
-            return lg0, None
-
         lg_last = None
-        h_prev_last: torch.Tensor | None = None
+        h_carry: torch.Tensor | None = h_prev_last
         for seg0 in range(0, Tp, s_len):
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Generation cancelled during prefill.")
             seg1 = min(Tp, seg0 + s_len)
             p_seg = pids[seg0:seg1]
+            abs_pos = start_pos + seg0
             if use_mtp:
                 lg_last, h_seg = self.prefill_single(
-                    p_seg, slot, kv_k, kv_v, dn_S, dn_conv, kv_layers=kv_layers, return_all_h=True, start_pos=seg0
+                    p_seg, slot, kv_k, kv_v, dn_S, dn_conv, kv_layers=kv_layers, return_all_h=True, start_pos=abs_pos
                 )
-                if seg0 == 0:
+                if abs_pos == 0:
                     if len(p_seg) > 1:
                         self.mtp_prefill_single(p_seg[1:], h_seg[:, :-1, :], slot, caches, start_pos=0, priming_only=True)
                 else:
-                    assert h_prev_last is not None
-                    h_in = torch.cat((h_prev_last, h_seg[:, :-1, :]), dim=1) if len(p_seg) > 1 else h_prev_last
-                    self.mtp_prefill_single(p_seg, h_in, slot, caches, start_pos=seg0 - 1, priming_only=True)
-                h_prev_last = h_seg[:, -1:, :].clone()
+                    assert h_carry is not None
+                    h_in = torch.cat((h_carry, h_seg[:, :-1, :]), dim=1) if len(p_seg) > 1 else h_carry
+                    self.mtp_prefill_single(p_seg, h_in, slot, caches, start_pos=abs_pos - 1, priming_only=True)
+                h_carry = h_seg[:, -1:, :].clone()
                 del h_seg
             else:
                 lg_last = self.prefill_single(
-                    p_seg, slot, kv_k, kv_v, dn_S, dn_conv, kv_layers=kv_layers, return_all_h=False, start_pos=seg0
+                    p_seg, slot, kv_k, kv_v, dn_S, dn_conv, kv_layers=kv_layers, return_all_h=False, start_pos=abs_pos
                 )
         assert lg_last is not None
-        return lg_last, h_prev_last
+        return lg_last, h_carry
 
     @torch.no_grad()
     def generate_b1(
@@ -3407,9 +3471,55 @@ class UniversalSph3CUDAEngine:
             return int(ids_arr[min(int(np.searchsorted(np.cumsum(probs_arr), float(rng.random()), side="right")), len(ids_arr) - 1)])
 
         t_pref0 = time.perf_counter()
-        lg0, h_last = self.prefill_prompt_segmented(
-            pids, 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len, cancel_event=cancel_event
+        # Exact Single-Session Prefix Cache (stored in CPU RAM in low_vram_6gb mode -> 0 VRAM overhead!):
+        # Reuses KV + GDN + MTP state across consecutive multi-turn agent calls (e.g. Goose/Cline/Dictator).
+        pc = self._b1_prefix_cache
+        pc_hit = (
+            pc is not None
+            and pc["kv_mode"] == str(kv_m)
+            and pc["use_mtp"] == bool(mtp_on)
+            and len(pids) > len(pc["pids"])
+            and pids[: len(pc["pids"])] == pc["pids"]
         )
+        prefix_cut = (len(pids) - 3) if len(pids) >= 516 else 0
+        snap_to_cpu = bool(self.low_vram_6gb or self.vram_total_gib < 12.0)
+
+        if pc_hit:
+            P_c = len(pc["pids"])
+            h_carry = self._restore_b1_prefix(caches, pc)
+            if prefix_cut > P_c:
+                _, h_cut = self.prefill_prompt_segmented(
+                    pids[P_c:prefix_cut], 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len,
+                    cancel_event=cancel_event, start_pos=P_c, h_prev_last=h_carry,
+                )
+                self._b1_prefix_cache = self._snapshot_b1_prefix(
+                    caches, pids[:prefix_cut], h_cut, kv_m, mtp_on, to_cpu=snap_to_cpu
+                )
+                lg0, h_last = self.prefill_prompt_segmented(
+                    pids[prefix_cut:], 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len,
+                    cancel_event=cancel_event, start_pos=prefix_cut, h_prev_last=h_cut,
+                )
+            else:
+                lg0, h_last = self.prefill_prompt_segmented(
+                    pids[P_c:], 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len,
+                    cancel_event=cancel_event, start_pos=P_c, h_prev_last=h_carry,
+                )
+        elif prefix_cut >= 512:
+            _, h_cut = self.prefill_prompt_segmented(
+                pids[:prefix_cut], 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len,
+                cancel_event=cancel_event, start_pos=0, h_prev_last=None,
+            )
+            self._b1_prefix_cache = self._snapshot_b1_prefix(
+                caches, pids[:prefix_cut], h_cut, kv_m, mtp_on, to_cpu=snap_to_cpu
+            )
+            lg0, h_last = self.prefill_prompt_segmented(
+                pids[prefix_cut:], 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len,
+                cancel_event=cancel_event, start_pos=prefix_cut, h_prev_last=h_cut,
+            )
+        else:
+            lg0, h_last = self.prefill_prompt_segmented(
+                pids, 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len, cancel_event=cancel_event
+            )
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         prefill_s = time.perf_counter() - t_pref0
@@ -3718,6 +3828,7 @@ class UniversalSph3CUDAEngine:
             "mtp_drafted": int(tot_drafted),
             "mtp_accepted": int(tot_accepted),
             "kv_mode": kv_m,
+            "prefix_cache_hit": bool(pc_hit),
             "vram_max_alloc_gib": float(v_alloc),
             "vram_max_reserved_gib": float(v_res),
         }

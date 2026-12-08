@@ -190,84 +190,113 @@ _METAL_WDOWN_SRC_TEMPLATE = """
     }
 """
 
-# Coalesced 128-bit uint4 + SMEM Metal GEMV for SPH3 S63_FP16 (B <= 3, K in {4096, 8192}, sg=64)
+# Ultra-fast Direct-L1 2-rows/warp float4 Metal GEMV for SPH3 S63_FP16 (M=1, K in {4096, 8192}, sg=64, 0 smem!)
 _METAL_S63_ROW_SRC_TEMPLATE = """
-    LUT_DECL
-    uint row  = threadgroup_position_in_grid.x * 8 + thread_position_in_threadgroup.y;
-    uint b_id = threadgroup_position_in_grid.y;
+    uint r0 = (threadgroup_position_in_grid.x * 4 + thread_position_in_threadgroup.y) * 2;
     uint lane = thread_position_in_threadgroup.x; // 0..31
-
-    threadgroup half s_x[K_DIM];
-    uint tid = thread_position_in_threadgroup.y * 32 + lane; // 0..255
-    device const uint4* x_u4 = (device const uint4*)(x_in + b_id * K_DIM);
-    threadgroup uint4* sx_u4 = (threadgroup uint4*)s_x;
-    for (uint i = tid; i < (K_DIM / 8); i += 256) {
-        sx_u4[i] = x_u4[i];
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
     uint n_rows = (uint)w_u32_shape[0];
-    if (row >= n_rows) return;
+    if (r0 >= n_rows) return;
+    bool has1 = (r0 + 1 < n_rows);
 
-    device const uint4* w_row = (device const uint4*)(w_u32 + row * (K_DIM / 8));
-    device const half* g_row  = gam + row * (K_DIM / 64);
+    device const uint4* w0 = (device const uint4*)(w_u32 + (uint64_t)r0 * (K_DIM / 8));
+    device const uint4* w1 = (device const uint4*)(w_u32 + (uint64_t)(has1 ? r0 + 1 : r0) * (K_DIM / 8));
+    device const half* g0  = gam + (uint64_t)r0 * (K_DIM / 64);
+    device const half* g1  = gam + (uint64_t)(has1 ? r0 + 1 : r0) * (K_DIM / 64);
 
-    float acc = 0.0f;
-    #pragma unroll
+    float acc0 = 0.0f, acc1 = 0.0f;
     for (uint it = 0; it < (K_DIM / 1024); ++it) {
         uint idx4 = it * 32 + lane;
-        uint g_id = idx4 >> 1;
-        uint4 wv  = w_row[idx4];
-        uint xo   = idx4 << 5;
-        float sc  = float(g_row[g_id]);
-
-        float s = 0.0f;
-        uint w0 = wv.x;
-        s = fma(LUT[(w0 >>  0) & 0xFu], float(s_x[xo +  0]), s);
-        s = fma(LUT[(w0 >>  4) & 0xFu], float(s_x[xo +  1]), s);
-        s = fma(LUT[(w0 >>  8) & 0xFu], float(s_x[xo +  2]), s);
-        s = fma(LUT[(w0 >> 12) & 0xFu], float(s_x[xo +  3]), s);
-        s = fma(LUT[(w0 >> 16) & 0xFu], float(s_x[xo +  4]), s);
-        s = fma(LUT[(w0 >> 20) & 0xFu], float(s_x[xo +  5]), s);
-        s = fma(LUT[(w0 >> 24) & 0xFu], float(s_x[xo +  6]), s);
-        s = fma(LUT[(w0 >> 28) & 0xFu], float(s_x[xo +  7]), s);
-
-        uint w1 = wv.y;
-        s = fma(LUT[(w1 >>  0) & 0xFu], float(s_x[xo +  8]), s);
-        s = fma(LUT[(w1 >>  4) & 0xFu], float(s_x[xo +  9]), s);
-        s = fma(LUT[(w1 >>  8) & 0xFu], float(s_x[xo + 10]), s);
-        s = fma(LUT[(w1 >> 12) & 0xFu], float(s_x[xo + 11]), s);
-        s = fma(LUT[(w1 >> 16) & 0xFu], float(s_x[xo + 12]), s);
-        s = fma(LUT[(w1 >> 20) & 0xFu], float(s_x[xo + 13]), s);
-        s = fma(LUT[(w1 >> 24) & 0xFu], float(s_x[xo + 14]), s);
-        s = fma(LUT[(w1 >> 28) & 0xFu], float(s_x[xo + 15]), s);
-
-        uint w2 = wv.z;
-        s = fma(LUT[(w2 >>  0) & 0xFu], float(s_x[xo + 16]), s);
-        s = fma(LUT[(w2 >>  4) & 0xFu], float(s_x[xo + 17]), s);
-        s = fma(LUT[(w2 >>  8) & 0xFu], float(s_x[xo + 18]), s);
-        s = fma(LUT[(w2 >> 12) & 0xFu], float(s_x[xo + 19]), s);
-        s = fma(LUT[(w2 >> 16) & 0xFu], float(s_x[xo + 20]), s);
-        s = fma(LUT[(w2 >> 20) & 0xFu], float(s_x[xo + 21]), s);
-        s = fma(LUT[(w2 >> 24) & 0xFu], float(s_x[xo + 22]), s);
-        s = fma(LUT[(w2 >> 28) & 0xFu], float(s_x[xo + 23]), s);
-
-        uint w3 = wv.w;
-        s = fma(LUT[(w3 >>  0) & 0xFu], float(s_x[xo + 24]), s);
-        s = fma(LUT[(w3 >>  4) & 0xFu], float(s_x[xo + 25]), s);
-        s = fma(LUT[(w3 >>  8) & 0xFu], float(s_x[xo + 26]), s);
-        s = fma(LUT[(w3 >> 12) & 0xFu], float(s_x[xo + 27]), s);
-        s = fma(LUT[(w3 >> 16) & 0xFu], float(s_x[xo + 28]), s);
-        s = fma(LUT[(w3 >> 20) & 0xFu], float(s_x[xo + 29]), s);
-        s = fma(LUT[(w3 >> 24) & 0xFu], float(s_x[xo + 30]), s);
-        s = fma(LUT[(w3 >> 28) & 0xFu], float(s_x[xo + 31]), s);
-
-        acc = fma(s, sc, acc);
+        uint gid = idx4 >> 1;
+        device const half4* xp = (device const half4*)(x_in + (idx4 << 5));
+        float4 a0 = float4(xp[0]), a1 = float4(xp[1]), a2 = float4(xp[2]), a3 = float4(xp[3]);
+        float4 a4 = float4(xp[4]), a5 = float4(xp[5]), a6 = float4(xp[6]), a7 = float4(xp[7]);
+        #define DO_S63_R1(WP, GP, ACC) { \
+            uint4 wv = WP[idx4]; float4 s = 0.0f; uint w; \
+            w = wv.x; \
+            s = fma(float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]), a0, s); \
+            s = fma(float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]), a1, s); \
+            w = wv.y; \
+            s = fma(float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]), a2, s); \
+            s = fma(float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]), a3, s); \
+            w = wv.z; \
+            s = fma(float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]), a4, s); \
+            s = fma(float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]), a5, s); \
+            w = wv.w; \
+            s = fma(float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]), a6, s); \
+            s = fma(float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]), a7, s); \
+            ACC = fma((s.x + s.y) + (s.z + s.w), float(GP[gid]), ACC); \
+        }
+        DO_S63_R1(w0, g0, acc0);
+        DO_S63_R1(w1, g1, acc1);
+        #undef DO_S63_R1
     }
-
-    acc = simd_sum(acc);
+    acc0 = simd_sum(acc0);
+    acc1 = simd_sum(acc1);
     if (lane == 0) {
-        y_out[b_id * n_rows + row] = half(acc);
+        y_out[r0] = half(acc0);
+        if (has1) y_out[r0 + 1] = half(acc1);
+    }
+"""
+
+# Ultra-fast Direct-L1 2-rows/warp float4 Metal GEMM for SPH3 S63_FP16 (M=2 MTP verify, K in {4096, 8192}, 0 smem!)
+_METAL_S63_ROW_M2_SRC_TEMPLATE = """
+    uint r0 = (threadgroup_position_in_grid.x * 4 + thread_position_in_threadgroup.y) * 2;
+    uint lane = thread_position_in_threadgroup.x; // 0..31
+    uint n_rows = (uint)w_u32_shape[0];
+    if (r0 >= n_rows) return;
+    bool has1 = (r0 + 1 < n_rows);
+
+    device const uint4* w0 = (device const uint4*)(w_u32 + (uint64_t)r0 * (K_DIM / 8));
+    device const uint4* w1 = (device const uint4*)(w_u32 + (uint64_t)(has1 ? r0 + 1 : r0) * (K_DIM / 8));
+    device const half* g0  = gam + (uint64_t)r0 * (K_DIM / 64);
+    device const half* g1  = gam + (uint64_t)(has1 ? r0 + 1 : r0) * (K_DIM / 64);
+
+    float acc00 = 0.0f, acc01 = 0.0f, acc10 = 0.0f, acc11 = 0.0f;
+    for (uint it = 0; it < (K_DIM / 1024); ++it) {
+        uint idx4 = it * 32 + lane;
+        uint gid = idx4 >> 1;
+        uint xo = idx4 << 5;
+        device const half4* xp0 = (device const half4*)(x_in + xo);
+        device const half4* xp1 = (device const half4*)(x_in + K_DIM + xo);
+        float4 a0 = float4(xp0[0]), a1 = float4(xp0[1]), a2 = float4(xp0[2]), a3 = float4(xp0[3]);
+        float4 a4 = float4(xp0[4]), a5 = float4(xp0[5]), a6 = float4(xp0[6]), a7 = float4(xp0[7]);
+        float4 b0 = float4(xp1[0]), b1 = float4(xp1[1]), b2 = float4(xp1[2]), b3 = float4(xp1[3]);
+        float4 b4 = float4(xp1[4]), b5 = float4(xp1[5]), b6 = float4(xp1[6]), b7 = float4(xp1[7]);
+        #define DO_S63_R2(WP, GP, A0, A1) { \
+            uint4 wv = WP[idx4]; float4 sa = 0.0f, sb = 0.0f; uint w; float4 d0, d1; \
+            w = wv.x; \
+            d0 = float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]); \
+            d1 = float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]); \
+            sa = fma(d0, a0, sa); sa = fma(d1, a1, sa); sb = fma(d0, b0, sb); sb = fma(d1, b1, sb); \
+            w = wv.y; \
+            d0 = float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]); \
+            d1 = float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]); \
+            sa = fma(d0, a2, sa); sa = fma(d1, a3, sa); sb = fma(d0, b2, sb); sb = fma(d1, b3, sb); \
+            w = wv.z; \
+            d0 = float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]); \
+            d1 = float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]); \
+            sa = fma(d0, a4, sa); sa = fma(d1, a5, sa); sb = fma(d0, b4, sb); sb = fma(d1, b5, sb); \
+            w = wv.w; \
+            d0 = float4(LUT[(w>>0)&15u], LUT[(w>>4)&15u], LUT[(w>>8)&15u], LUT[(w>>12)&15u]); \
+            d1 = float4(LUT[(w>>16)&15u], LUT[(w>>20)&15u], LUT[(w>>24)&15u], LUT[(w>>28)&15u]); \
+            sa = fma(d0, a6, sa); sa = fma(d1, a7, sa); sb = fma(d0, b6, sb); sb = fma(d1, b7, sb); \
+            float sc = float(GP[gid]); \
+            A0 = fma((sa.x + sa.y) + (sa.z + sa.w), sc, A0); \
+            A1 = fma((sb.x + sb.y) + (sb.z + sb.w), sc, A1); \
+        }
+        DO_S63_R2(w0, g0, acc00, acc01);
+        DO_S63_R2(w1, g1, acc10, acc11);
+        #undef DO_S63_R2
+    }
+    acc00 = simd_sum(acc00); acc01 = simd_sum(acc01);
+    acc10 = simd_sum(acc10); acc11 = simd_sum(acc11);
+    if (lane == 0) {
+        y_out[r0] = half(acc00);
+        y_out[n_rows + r0] = half(acc01);
+        if (has1) {
+            y_out[r0 + 1] = half(acc10);
+            y_out[n_rows + r0 + 1] = half(acc11);
+        }
     }
 """
 
@@ -353,6 +382,150 @@ _METAL_S63_ROW_MTOK_SRC_TEMPLATE = """
 """
 
 # 4-token Split-K=4 Metal kernel for S63_FP16 W_down [12288, 4096] (reads each uint32 weight ONCE for 4 tokens!)
+_SPH_QUAD_SWZ8_U4_SRC = """
+    uint lane   = thread_position_in_threadgroup.x; // 0..31
+    uint sg     = thread_position_in_threadgroup.y; // 0..1 (64 threads)
+    uint n_rblk = (uint)w_swz_shape[0];
+    uint rblk   = threadgroup_position_in_grid.y * 2u + sg;
+    if (rblk >= n_rblk) return;
+
+    uint r_loc = lane >> 2;  // 0..7
+    uint c_grp = lane & 3u;  // 0..3
+
+    float acc[M_TOK];
+    #pragma unroll
+    for (uint m = 0; m < M_TOK; ++m) acc[m] = 0.0f;
+
+    constexpr uint N_KG = K_DIM / 64u;
+    device const uint2* w_u2 = (device const uint2*)w_swz + (uint64_t)rblk * N_KG * 32u + lane;
+    device const half*  g_p  = g_swz + (uint64_t)rblk * N_KG * 8u + r_loc;
+    uint c_off = c_grp * 16u;
+
+    for (uint kg = 0; kg < N_KG; ++kg) {
+        uint k_off = kg * 64u + c_off;
+        uint2 wv = w_u2[kg * 32u];
+        float sc = float(g_p[kg * 8u]);
+
+        uint w0 = wv.x, w1 = wv.y;
+        half2 d0 = half2(C_LUT[(w0 >>  0) & 0xFu], C_LUT[(w0 >>  4) & 0xFu]);
+        half2 d1 = half2(C_LUT[(w0 >>  8) & 0xFu], C_LUT[(w0 >> 12) & 0xFu]);
+        half2 d2 = half2(C_LUT[(w0 >> 16) & 0xFu], C_LUT[(w0 >> 20) & 0xFu]);
+        half2 d3 = half2(C_LUT[(w0 >> 24) & 0xFu], C_LUT[(w0 >> 28) & 0xFu]);
+        half2 d4 = half2(C_LUT[(w1 >>  0) & 0xFu], C_LUT[(w1 >>  4) & 0xFu]);
+        half2 d5 = half2(C_LUT[(w1 >>  8) & 0xFu], C_LUT[(w1 >> 12) & 0xFu]);
+        half2 d6 = half2(C_LUT[(w1 >> 16) & 0xFu], C_LUT[(w1 >> 20) & 0xFu]);
+        half2 d7 = half2(C_LUT[(w1 >> 24) & 0xFu], C_LUT[(w1 >> 28) & 0xFu]);
+
+        #pragma unroll
+        for (uint m = 0; m < M_TOK; ++m) {
+            device const uint4* xp = (device const uint4*)(x_in + (uint64_t)m * K_DIM + k_off);
+            uint4 u0 = xp[0], u1 = xp[1];
+            half2 s = d0 * as_type<half2>(u0.x);
+            s = fma(d1, as_type<half2>(u0.y), s);
+            s = fma(d2, as_type<half2>(u0.z), s);
+            s = fma(d3, as_type<half2>(u0.w), s);
+            s = fma(d4, as_type<half2>(u1.x), s);
+            s = fma(d5, as_type<half2>(u1.y), s);
+            s = fma(d6, as_type<half2>(u1.z), s);
+            s = fma(d7, as_type<half2>(u1.w), s);
+            acc[m] = fma(float(s.x) + float(s.y), sc, acc[m]);
+        }
+    }
+
+    uint out_r = (rblk << 3) + r_loc;
+    #pragma unroll
+    for (uint m = 0; m < M_TOK; ++m) {
+        float v = quad_sum(acc[m]);
+        if (c_grp == 0u && out_r < N_ROWS_ORIG) {
+            y_out[(uint64_t)m * N_ROWS_ORIG + out_r] = half(v);
+        }
+    }
+"""
+
+_SPH_SWZ8_PREFILL_U4_SRC = """
+    uint tg_n = threadgroup_position_in_grid.x;
+    uint tg_m = threadgroup_position_in_grid.y;
+    uint lane = thread_position_in_threadgroup.x;
+    uint sg   = thread_position_in_threadgroup.y;
+    uint tid  = sg * 32u + lane;
+    uint sg_m = sg >> 1; uint sg_n = sg & 1u;
+
+    uint n_rblk = (uint)w_swz_shape[0];
+    uint m_act  = (uint)x_in_shape[0];
+    uint rblk_tg = tg_n * 4u;
+    uint m_tg    = tg_m * BM_VAL;
+
+    threadgroup half s_x[BM_VAL][72];
+    threadgroup half s_w[32][72];
+    constexpr uint TM = (BM_VAL / 2) / 8;
+    constexpr uint TN = 2;
+    simdgroup_float8x8 C[TM][TN];
+    #pragma unroll
+    for (uint i = 0; i < TM; ++i)
+        #pragma unroll
+        for (uint j = 0; j < TN; ++j)
+            C[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    device const uint2* w_u2 = (device const uint2*)w_swz;
+    device const uint4* x_u4 = (device const uint4*)x_in;
+    constexpr uint N_KG = K_DIM / 64u;
+
+    for (uint kg = 0; kg < N_KG; ++kg) {
+        for (uint it = tid; it < (BM_VAL * 8u); it += 128u) {
+            uint xm = it >> 3; uint xq = it & 7u;
+            uint gm = m_tg + xm;
+            threadgroup uint4* dst = (threadgroup uint4*)(&s_x[xm][xq << 3]);
+            dst[0] = (gm < m_act) ? x_u4[(uint64_t)gm * (K_DIM / 8u) + (kg << 3) + xq] : uint4(0u);
+        }
+        uint rblk = rblk_tg + sg;
+        uint r_loc = lane >> 2; uint cg = lane & 3u;
+        uint2 wv = (rblk < n_rblk) ? w_u2[((uint64_t)rblk * N_KG + kg) * 32u + lane] : uint2(0u);
+        half  sc = (rblk < n_rblk) ? g_swz[((uint64_t)rblk * N_KG + kg) * 8u + r_loc] : half(0.0h);
+        uint w0 = wv.x, w1 = wv.y;
+        threadgroup half4* sw_dst = (threadgroup half4*)(&s_w[sg * 8u + r_loc][cg << 4]);
+        sw_dst[0] = half4(C_LUT[(w0 >>  0) & 0xFu], C_LUT[(w0 >>  4) & 0xFu], C_LUT[(w0 >>  8) & 0xFu], C_LUT[(w0 >> 12) & 0xFu]) * sc;
+        sw_dst[1] = half4(C_LUT[(w0 >> 16) & 0xFu], C_LUT[(w0 >> 20) & 0xFu], C_LUT[(w0 >> 24) & 0xFu], C_LUT[(w0 >> 28) & 0xFu]) * sc;
+        sw_dst[2] = half4(C_LUT[(w1 >>  0) & 0xFu], C_LUT[(w1 >>  4) & 0xFu], C_LUT[(w1 >>  8) & 0xFu], C_LUT[(w1 >> 12) & 0xFu]) * sc;
+        sw_dst[3] = half4(C_LUT[(w1 >> 16) & 0xFu], C_LUT[(w1 >> 20) & 0xFu], C_LUT[(w1 >> 24) & 0xFu], C_LUT[(w1 >> 28) & 0xFu]) * sc;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        uint m_off = sg_m * (BM_VAL / 2); uint n_off = sg_n * 16u;
+        #pragma unroll
+        for (uint kk = 0; kk < 64u; kk += 8u) {
+            simdgroup_half8x8 A[TM]; simdgroup_half8x8 B[TN];
+            #pragma unroll
+            for (uint i = 0; i < TM; ++i) simdgroup_load(A[i], &s_x[m_off + i * 8u][kk], 72, ulong2(0, 0), false);
+            #pragma unroll
+            for (uint j = 0; j < TN; ++j) simdgroup_load(B[j], &s_w[n_off + j * 8u][kk], 72, ulong2(0, 0), true);
+            #pragma unroll
+            for (uint i = 0; i < TM; ++i)
+                #pragma unroll
+                for (uint j = 0; j < TN; ++j)
+                    simdgroup_multiply_accumulate(C[i][j], A[i], B[j], C[i][j]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    threadgroup float s_out[4][8][8];
+    uint m_off = sg_m * (BM_VAL / 2); uint n_off = sg_n * 16u;
+    uint row_tg = rblk_tg * 8u;
+    #pragma unroll
+    for (uint i = 0; i < TM; ++i) {
+        #pragma unroll
+        for (uint j = 0; j < TN; ++j) {
+            simdgroup_store(C[i][j], &s_out[sg][0][0], 8);
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            for (uint idx = lane; idx < 64u; idx += 32u) {
+                uint om = idx >> 3; uint on = idx & 7u;
+                uint gm = m_tg + m_off + i * 8u + om;
+                uint row = row_tg + n_off + j * 8u + on;
+                if (gm < m_act && row < N_ROWS_ORIG) y_out[(uint64_t)gm * N_ROWS_ORIG + row] = half(s_out[sg][om][on]);
+            }
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+"""
+
 _METAL_WDOWN_4TOK_S63_SRC_TEMPLATE = """
     LUT_DECL
     uint gid_x = threadgroup_position_in_grid.x;
@@ -548,36 +721,55 @@ class Sph15MetalTurboEngine:
         self.lut16_mx = mx.array(np.array(self.lut16_list, dtype=np.float16), dtype=mx.float16) if (self.quant_mode == "S63_FP16" and self.lut16_list is not None) else None
         
         qtag = self.quant_mode.lower()
+        self._s63_lut_header = ""
+        if self.quant_mode == "S63_FP16":
+            lut_vals = ", ".join(f"{float(v):.6f}f" for v in self.lut16_list)
+            self._s63_lut_header = f"constant float LUT[16] = {{{lut_vals}}};\n"
         self._kern_wd64 = mx.fast.metal_kernel(
             name=f"sph_wdown_split4_sg64_{qtag}",
             input_names=["c_in", "w_u32", "gam"],
             output_names=["out_part"],
-            source=_specialize_metal_wdown_src(64, self.quant_mode, self.lut16_list),
+            header=self._s63_lut_header,
+            source=_specialize_metal_wdown_src(64, self.quant_mode, self.lut16_list).replace(f"constexpr float LUT[16] = {{{', '.join(f'{float(v):.6f}f' for v in (self.lut16_list or []))}}};", ""),
         )
         self._kern_wd128 = mx.fast.metal_kernel(
             name=f"sph_wdown_split4_sg128_{qtag}",
             input_names=["c_in", "w_u32", "gam"],
             output_names=["out_part"],
-            source=_specialize_metal_wdown_src(128, self.quant_mode, self.lut16_list),
+            header=self._s63_lut_header,
+            source=_specialize_metal_wdown_src(128, self.quant_mode, self.lut16_list).replace(f"constexpr float LUT[16] = {{{', '.join(f'{float(v):.6f}f' for v in (self.lut16_list or []))}}};", ""),
         )
         self._kern_s63_rows: dict[int, Any] = {}
+        self._kern_s63_m2: dict[int, Any] = {}
         self._kern_s63_mtok: dict[tuple[int, int], Any] = {}
+        self._kern_swz8_qmv: dict[tuple[int, int, int, tuple[float, ...]], Any] = {}
+        self._kern_swz8_pr: dict[tuple[int, int, tuple[float, ...]], Any] = {}
+        self._s63_lut_tuple: tuple[float, ...] = tuple(float(v) for v in (self.lut16_list or ()))
         self._kern_wd4_s63_64 = None
         if self.quant_mode == "S63_FP16":
             lut_decl, _ = _build_metal_deq_macros("S63_FP16", self.lut16_list)
             self._s63_lut_decl = lut_decl
             for kdim in (4096, 8192):
                 self._kern_s63_rows[kdim] = mx.fast.metal_kernel(
-                    name=f"sph3_s63_row_k{kdim}",
+                    name=f"sph3_s63_row_2r_k{kdim}",
                     input_names=["x_in", "w_u32", "gam"],
                     output_names=["y_out"],
-                    source=_METAL_S63_ROW_SRC_TEMPLATE.replace("LUT_DECL", lut_decl).replace("K_DIM", str(kdim)),
+                    header=self._s63_lut_header,
+                    source=_METAL_S63_ROW_SRC_TEMPLATE.replace("K_DIM", str(kdim)),
+                )
+                self._kern_s63_m2[kdim] = mx.fast.metal_kernel(
+                    name=f"sph3_s63_row_m2_2r_k{kdim}",
+                    input_names=["x_in", "w_u32", "gam"],
+                    output_names=["y_out"],
+                    header=self._s63_lut_header,
+                    source=_METAL_S63_ROW_M2_SRC_TEMPLATE.replace("K_DIM", str(kdim)),
                 )
             self._kern_wd4_s63_64 = mx.fast.metal_kernel(
                 name="sph3_s63_wdown_4tok_split4_sg64",
                 input_names=["c_in", "w_u32", "gam"],
                 output_names=["out_part"],
-                source=_METAL_WDOWN_4TOK_S63_SRC_TEMPLATE.replace("LUT_DECL", lut_decl).replace("SC_G", "64"),
+                header=self._s63_lut_header,
+                source=_METAL_WDOWN_4TOK_S63_SRC_TEMPLATE.replace("LUT_DECL", "").replace("SC_G", "64"),
             )
         self._kern_dn_step1 = mx.fast.metal_kernel(
             name="sph15_deltanet_step1_batched",
@@ -715,12 +907,29 @@ class Sph15MetalTurboEngine:
                 sc_f16 = np.frombuffer(f.read(e["len_sc"]), dtype=np.float16).copy().reshape(R_s, C_s // sc_g)
                 return u32, sc_f16, sc_g
 
-            def make_qspec(names: list[str]) -> dict[str, Any]:
+            def make_qspec(names: list[str], swz8: bool = False) -> dict[str, Any]:
                 parts = [read_q_np(nm) for nm in names]
                 sc_g = parts[0][2]
                 assert all(p[2] == sc_g for p in parts), f"Mixed scale_group in {names}"
                 u32_cat = np.concatenate([p[0] for p in parts], axis=0) if len(parts) > 1 else parts[0][0]
                 gam_cat = np.concatenate([p[1] for p in parts], axis=0) if len(parts) > 1 else parts[0][1]
+                if swz8 and self.sph_version == 3 and self.quant_mode == "S63_FP16" and sc_g == 64 and (u32_cat.shape[1] % 8 == 0):
+                    r_orig = int(u32_cat.shape[0])
+                    r_pad = ((r_orig + 7) // 8) * 8
+                    if r_pad > r_orig:
+                        u32_cat = np.pad(u32_cat, ((0, r_pad - r_orig), (0, 0)))
+                        gam_cat = np.pad(gam_cat, ((0, r_pad - r_orig), (0, 0)))
+                    n_kg = int(u32_cat.shape[1]) // 8
+                    w_swz = np.ascontiguousarray(u32_cat.reshape(r_pad // 8, 8, n_kg, 8).transpose(0, 2, 1, 3))
+                    sc_swz = np.ascontiguousarray(gam_cat.reshape(r_pad // 8, 8, n_kg).transpose(0, 2, 1))
+                    w_mx = mx.array(w_swz)
+                    sc_mx = mx.array(sc_swz, dtype=mx.float16)
+                    mx.eval(w_mx, sc_mx)
+                    return {
+                        "w": mx.zeros((r_orig, 0), dtype=mx.uint8),
+                        "w_swz": w_mx, "sc_swz": sc_mx, "r_orig": r_orig, "swz8": True,
+                        "sc": None, "bi": None, "sg": sc_g, "qm": self.quant_mode,
+                    }
                 w_mx = mx.array(u32_cat)
                 if self.sph_version == 3:
                     sc_mx = mx.array(gam_cat, dtype=mx.float16)
@@ -737,8 +946,8 @@ class Sph15MetalTurboEngine:
                 return {"w": w_mx, "sc": sc_mx, "bi": bi_mx, "sg": sc_g, "qm": self.quant_mode}
 
             print(f"[METAL-TURBO] Loading {sph_path.name} ({sph_path.stat().st_size/(1024**3):.3f} GiB) directly in 4-bit {self.quant_mode} (v{self.sph_version})...", flush=True)
-            self.embed_q = make_qspec(["embed_tokens"])
-            self.lm_head_q = make_qspec(["lm_head"])
+            self.embed_q = make_qspec(["embed_tokens"], swz8=False)
+            self.lm_head_q = make_qspec(["lm_head"], swz8=True)
             self.final_ln = read_raw_mx("final_ln", mx.float32)
 
             self.layers: list[dict[str, Any]] = []
@@ -748,15 +957,15 @@ class Sph15MetalTurboEngine:
                     "is_full": is_full,
                     "in_ln": read_raw_mx(f"L{l}.in_ln", mx.float32),
                     "po_ln": read_raw_mx(f"L{l}.po_ln", mx.float32),
-                    "w_gu": make_qspec([f"L{l}.wg", f"L{l}.wu"]),
-                    "wd": make_qspec([f"L{l}.wd"]),
+                    "w_gu": make_qspec([f"L{l}.wg", f"L{l}.wu"], swz8=True),
+                    "wd": make_qspec([f"L{l}.wd"], swz8=False),
                 }
                 if is_full:
                     lp.update({
                         "qn": read_raw_mx(f"L{l}.qn", mx.float32),
                         "kn": read_raw_mx(f"L{l}.kn", mx.float32),
-                        "w_qkv": make_qspec([f"L{l}.wq", f"L{l}.wk", f"L{l}.wv"]),
-                        "wo": make_qspec([f"L{l}.wo"]),
+                        "w_qkv": make_qspec([f"L{l}.wq", f"L{l}.wk", f"L{l}.wv"], swz8=True),
+                        "wo": make_qspec([f"L{l}.wo"], swz8=True),
                     })
                 else:
                     a_log = read_raw_mx(f"L{l}.A_log", mx.float32)
@@ -767,9 +976,9 @@ class Sph15MetalTurboEngine:
                     cw_key = f"L{l}.conv_w" if f"L{l}.conv_w" in toc else f"L{l}.cw"
                     dt_key = f"L{l}.dt_bias" if f"L{l}.dt_bias" in toc else f"L{l}.dt_b"
                     lp.update({
-                        "w_qkvz": make_qspec([f"L{l}.wqkv", f"L{l}.wz"]),
+                        "w_qkvz": make_qspec([f"L{l}.wqkv", f"L{l}.wz"], swz8=True),
                         "w_ab_T": w_ab.T,
-                        "wout": make_qspec([f"L{l}.wout"]),
+                        "wout": make_qspec([f"L{l}.wout"], swz8=True),
                         "cw": read_raw_mx(cw_key, act_dt),
                         "neg_exp_A": (-mx.exp(a_log))[None, :],
                         "dt_b": read_raw_mx(dt_key, mx.float32)[None, :],
@@ -838,9 +1047,10 @@ class Sph15MetalTurboEngine:
                 name=f"sph3_s63_row_k{kdim}_m{m_tok}",
                 input_names=["x_in", "w_u32", "gam"],
                 output_names=["y_out"],
+                header=self._s63_lut_header,
                 source=(
                     _METAL_S63_ROW_MTOK_SRC_TEMPLATE
-                    .replace("LUT_DECL", self._s63_lut_decl)
+                    .replace("LUT_DECL", "")
                     .replace("K_DIM", str(kdim))
                     .replace("M_TOK", str(m_tok))
                 ),
@@ -856,18 +1066,75 @@ class Sph15MetalTurboEngine:
             C = int(orig_sh[-1])
             M = int(xr.size // C)
             xr_h = xr.reshape(M, C) if xr.dtype == mx.float16 else xr.astype(mx.float16).reshape(M, C)
+            if qspec.get("swz8"):
+                R = int(qspec["r_orig"])
+                n_rblk = int(qspec["w_swz"].shape[0])
+                lut_t = tuple(float(v) for v in qspec["lut16"]) if qspec.get("lut16") else self._s63_lut_tuple
+                if M <= 8:
+                    k_key = (C, R, M, lut_t)
+                    kern = self._kern_swz8_qmv.get(k_key)
+                    if kern is None:
+                        hdr = "constant half C_LUT[16] = {" + ", ".join(f"half({v:.6f}h)" for v in lut_t) + "};\n"
+                        kern = mx.fast.metal_kernel(
+                            name=f"sph_swz8_qmv_k{C}_r{R}_m{M}",
+                            input_names=["x_in", "w_swz", "g_swz"],
+                            output_names=["y_out"],
+                            header=hdr,
+                            source=_SPH_QUAD_SWZ8_U4_SRC.replace("K_DIM", str(C)).replace("N_ROWS_ORIG", str(R)).replace("M_TOK", str(M)),
+                        )
+                        self._kern_swz8_qmv[k_key] = kern
+                    n_tg = (n_rblk + 1) // 2
+                    y = kern(
+                        inputs=[xr_h, qspec["w_swz"], qspec["sc_swz"]],
+                        grid=(32, n_tg * 2, 1),
+                        threadgroup=(32, 2, 1),
+                        output_shapes=[(M, R)],
+                        output_dtypes=[mx.float16],
+                    )[0]
+                else:
+                    p_key = (C, R, lut_t)
+                    pkern = self._kern_swz8_pr.get(p_key)
+                    if pkern is None:
+                        hdr = "#include <metal_simdgroup_matrix>\nconstant half C_LUT[16] = {" + ", ".join(f"half({v:.6f}h)" for v in lut_t) + "};\n"
+                        pkern = mx.fast.metal_kernel(
+                            name=f"sph_swz8_pr_k{C}_r{R}",
+                            input_names=["x_in", "w_swz", "g_swz"],
+                            output_names=["y_out"],
+                            header=hdr,
+                            source=_SPH_SWZ8_PREFILL_U4_SRC.replace("K_DIM", str(C)).replace("N_ROWS_ORIG", str(R)).replace("BM_VAL", "64"),
+                        )
+                        self._kern_swz8_pr[p_key] = pkern
+                    gx = ((n_rblk + 3) // 4) * 32
+                    gy = ((M + 63) // 64) * 4
+                    y = pkern(
+                        inputs=[xr_h, qspec["w_swz"], qspec["sc_swz"]],
+                        grid=(gx, gy, 1),
+                        threadgroup=(32, 4, 1),
+                        output_shapes=[(M, R)],
+                        output_dtypes=[mx.float16],
+                    )[0]
+                y = y.reshape(*orig_sh[:-1], R)
+                return y.astype(mx.float32) if in_was_f32 else y
             R = int(qspec["w"].shape[0])
             if C in self._kern_s63_rows and qspec["sg"] == 64 and M <= 16:
                 grid_x = ((R + 7) // 8) * 32
                 if M == 1:
                     y = self._kern_s63_rows[C](
                         inputs=[xr_h, qspec["w"], qspec["sc"]],
-                        grid=(grid_x, 8, 1),
-                        threadgroup=(32, 8, 1),
+                        grid=(grid_x, 4, 1),
+                        threadgroup=(32, 4, 1),
                         output_shapes=[(1, R)],
                         output_dtypes=[mx.float16],
                     )[0]
-                elif M in (2, 3, 4, 6, 8):
+                elif M == 2:
+                    y = self._kern_s63_m2[C](
+                        inputs=[xr_h, qspec["w"], qspec["sc"]],
+                        grid=(grid_x, 4, 1),
+                        threadgroup=(32, 4, 1),
+                        output_shapes=[(2, R)],
+                        output_dtypes=[mx.float16],
+                    )[0]
+                elif M in (3, 4, 6, 8):
                     kern = self._get_s63_mtok_kern(C, M)
                     y = kern(
                         inputs=[xr_h, qspec["w"], qspec["sc"]],
@@ -886,8 +1153,14 @@ class Sph15MetalTurboEngine:
                         if step == 1:
                             yk = self._kern_s63_rows[C](
                                 inputs=[xr_h[pos : pos + 1], qspec["w"], qspec["sc"]],
-                                grid=(grid_x, 8, 1), threadgroup=(32, 8, 1),
+                                grid=(grid_x, 4, 1), threadgroup=(32, 4, 1),
                                 output_shapes=[(1, R)], output_dtypes=[mx.float16],
+                            )[0]
+                        elif step == 2:
+                            yk = self._kern_s63_m2[C](
+                                inputs=[xr_h[pos : pos + 2], qspec["w"], qspec["sc"]],
+                                grid=(grid_x, 4, 1), threadgroup=(32, 4, 1),
+                                output_shapes=[(2, R)], output_dtypes=[mx.float16],
                             )[0]
                         else:
                             yk = self._get_s63_mtok_kern(C, step)(
@@ -1415,15 +1688,17 @@ class Sph15MetalTurboEngine:
         full_map = {l: i for i, l in enumerate(sorted(FULL_LAYERS))}
         dn_map = {l: i for i, l in enumerate(l for l in range(N_LAYERS) if l not in FULL_LAYERS)}
 
-        k_cache_flat = [mx.zeros((B * N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
-        v_cache_flat = [mx.zeros((B * N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
+        kv_cap = min(max_seq, ((max_p + 1024 + 1023) // 1024) * 1024) if B == 1 else max_seq
+        k_cache_flat = [mx.zeros((B * N_KV_HEADS * kv_cap, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
+        v_cache_flat = [mx.zeros((B * N_KV_HEADS * kv_cap, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
         S_states = [mx.zeros((B, DN_VAL_HEADS, DN_HD, DN_HD), dtype=mx.float32) for _ in range(len(dn_map))]
         conv_hist = [mx.zeros((B, 3, 8192), dtype=self.act_dtype) for _ in range(len(dn_map))]
-        cos_tbl, sin_tbl = self.get_rope_tables_mx(max_seq)
+        cos_tbl, sin_tbl = self.get_rope_tables_mx(max_seq + 8)
         mx.eval(k_cache_flat, v_cache_flat, S_states, conv_hist)
 
         rngs = [np.random.Generator(np.random.PCG64(seed + b)) for b in range(B)]
         seen_sets: list[set[int]] = [set() for _ in range(B)]
+        use_b1_gpu_pipe = (B == 1) and (is_pure_greedy or (temperature > 1e-7 and top_k > 0))
 
         t_pref0 = time.perf_counter()
         next_toks = [0] * B
@@ -1433,12 +1708,79 @@ class Sph15MetalTurboEngine:
         closed_th = [False] * B
         hit_eos = [False] * B
         think_toks = [0] * B
+        vocab_size_b1 = 0
 
         for b in range(B):
-            lg0, _ = self._prefill_one_into_slot(
-                pids[b], b, k_cache_flat, v_cache_flat, max_seq, S_states, conv_hist, full_map, dn_map,
-                cancel_event=(cancel_event if B == 1 else None),
-            )
+            if B == 1:
+                p0 = pids[0]
+                Tp0 = len(p0)
+                pc = getattr(self, "_b1_prefix_cache", None)
+                pc_hit = (
+                    pc is not None
+                    and Tp0 > len(pc["pids"])
+                    and p0[: len(pc["pids"])] == pc["pids"]
+                )
+                prefix_cut = (Tp0 - 3) if Tp0 >= 516 else 0
+                if pc_hit:
+                    P_c = len(pc["pids"])
+                    for fi in range(len(full_map)):
+                        for h_kv in range(N_KV_HEADS):
+                            r0 = h_kv * kv_cap
+                            k_cache_flat[fi][r0 : r0 + P_c] = pc["k"][fi][0, h_kv]
+                            v_cache_flat[fi][r0 : r0 + P_c] = pc["v"][fi][0, h_kv]
+                    S_states = [mx.array(s) for s in pc["S"]]
+                    conv_hist = [mx.array(c) for c in pc["conv"]]
+                    mx.eval(k_cache_flat, v_cache_flat, S_states, conv_hist)
+                    if prefix_cut > P_c:
+                        self._prefill_one_into_slot(
+                            p0[P_c:prefix_cut], 0, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                            cancel_event=cancel_event, start_pos=P_c,
+                        )
+                        self._b1_prefix_cache = {
+                            "pids": list(p0[:prefix_cut]),
+                            "k": [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for kf in k_cache_flat],
+                            "v": [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for vf in v_cache_flat],
+                            "S": [mx.array(s) for s in S_states],
+                            "conv": [mx.array(c) for c in conv_hist],
+                        }
+                        mx.eval(self._b1_prefix_cache["k"], self._b1_prefix_cache["v"])
+                        lg0, _ = self._prefill_one_into_slot(
+                            p0[prefix_cut:], 0, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                            cancel_event=cancel_event, start_pos=prefix_cut,
+                        )
+                    else:
+                        lg0, _ = self._prefill_one_into_slot(
+                            p0[P_c:], 0, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                            cancel_event=cancel_event, start_pos=P_c,
+                        )
+                elif prefix_cut >= 512:
+                    self._prefill_one_into_slot(
+                        p0[:prefix_cut], 0, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                        cancel_event=cancel_event, start_pos=0,
+                    )
+                    self._b1_prefix_cache = {
+                        "pids": list(p0[:prefix_cut]),
+                        "k": [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for kf in k_cache_flat],
+                        "v": [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD)[:, :, :prefix_cut, :] for vf in v_cache_flat],
+                        "S": [mx.array(s) for s in S_states],
+                        "conv": [mx.array(c) for c in conv_hist],
+                    }
+                    mx.eval(self._b1_prefix_cache["k"], self._b1_prefix_cache["v"])
+                    lg0, _ = self._prefill_one_into_slot(
+                        p0[prefix_cut:], 0, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                        cancel_event=cancel_event, start_pos=prefix_cut,
+                    )
+                else:
+                    lg0, _ = self._prefill_one_into_slot(
+                        p0, 0, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                        cancel_event=cancel_event,
+                    )
+                vocab_size_b1 = int(lg0.shape[-1])
+            else:
+                lg0, _ = self._prefill_one_into_slot(
+                    pids[b], b, k_cache_flat, v_cache_flat, kv_cap, S_states, conv_hist, full_map, dn_map,
+                    cancel_event=None,
+                )
             nxt, _ = sample_token_from_logits_np(
                 lg0, temperature=temperature, top_p=top_p, top_k=top_k,
                 presence_penalty=presence_penalty, seen_ids=seen_sets[b], rng=rngs[b],
@@ -1458,22 +1800,37 @@ class Sph15MetalTurboEngine:
                     active[0] = False
                     hit_eos[0] = True
         mx.eval(k_cache_flat, v_cache_flat, S_states, conv_hist)
-        gc.collect()
-        mx.clear_cache()
+        if B > 1:
+            gc.collect()
+            mx.clear_cache()
         prefill_s = time.perf_counter() - t_pref0
 
         t_dec0 = time.perf_counter()
         dec_tokens = 0
         kv_h_ar = mx.arange(N_KV_HEADS, dtype=mx.int32)[None, :]
 
-        if B == 1 and is_pure_greedy and active[0] and max_new_tokens > 1:
+        if use_b1_gpu_pipe and active[0] and max_new_tokens > 1:
+            mx.random.seed(int(seed) + 1337)
             pos = cur_pos[0]
             tok_mx = mx.array([next_toks[0]], dtype=mx.int32)
-            # Reshape once into [1, N_KV_HEADS, max_seq, ATTN_HD] view for B=1 slice writes
-            k_views = [kf.reshape(1, N_KV_HEADS, max_seq, ATTN_HD) for kf in k_cache_flat]
-            v_views = [vf.reshape(1, N_KV_HEADS, max_seq, ATTN_HD) for vf in v_cache_flat]
+            k_views = [kf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD) for kf in k_cache_flat]
+            v_views = [vf.reshape(1, N_KV_HEADS, kv_cap, ATTN_HD) for vf in v_cache_flat]
+            del k_cache_flat, v_cache_flat
 
-            def _step_one(t_arr, p_int: int):
+            use_pp = (not is_pure_greedy) and (abs(float(presence_penalty)) > 1e-9)
+            k_use = min(max(1, int(top_k)), vocab_size_b1) if not is_pure_greedy else 1
+            inv_temp = mx.array(1.0 / max(float(temperature), 1e-8), dtype=mx.float32)
+            top_p_f = mx.array(float(top_p), dtype=mx.float32)
+            pp_f32 = mx.array(float(presence_penalty), dtype=mx.float32)
+            zero_f32 = mx.array(0.0, dtype=mx.float32)
+            eps_f32 = mx.array(1e-12, dtype=mx.float32)
+            k_max_i32 = mx.array(k_use - 1, dtype=mx.int32)
+            seen_mask = mx.zeros((vocab_size_b1,), dtype=mx.float32) if use_pp else None
+            if use_pp:
+                t_init_mx = mx.array(next_toks[0], dtype=mx.int32)
+                seen_mask = seen_mask.at[t_init_mx].add(pp_f32 - seen_mask[t_init_mx])
+
+            def _step_one(t_arr, p_int: int, sm_in):
                 cos_p = cos_tbl[p_int:p_int+1][:, None, None, :]
                 sin_p = sin_tbl[p_int:p_int+1][:, None, None, :]
                 h_s = self.embed_lookup(t_arr)[:, None, :]
@@ -1506,42 +1863,54 @@ class Sph15MetalTurboEngine:
                     c_act = self._swiglu_act(self.qmm_rot_in(xfr, lp["w_gu"]))
                     h_s = h_s + self.wdown_forward(c_act, lp["wd"])
                 _, hlr = self._rms_rot64_f32(h_s, self.final_ln, self.h64_f32)
-                logits_s = self.qmm_rot_in(hlr[:, 0, :], self.lm_head_q)
-                return mx.argmax(logits_s, axis=-1).astype(mx.int32)
+                logits_s = self.qmm_rot_in(hlr[:, 0, :], self.lm_head_q)  # [1, V]
+                if is_pure_greedy:
+                    return mx.argmax(logits_s, axis=-1).astype(mx.int32), sm_in
+                lg = logits_s[0].astype(mx.float32)
+                if use_pp:
+                    lg = lg - sm_in
+                pidx = mx.argpartition(-lg, k_use - 1)[:k_use]
+                pval = mx.take_along_axis(lg, pidx, axis=0)
+                ord_i = mx.argsort(-pval)
+                ids_s = mx.take_along_axis(pidx, ord_i, axis=0).astype(mx.int32)
+                val_s = mx.take_along_axis(pval, ord_i, axis=0)
+                p_raw = mx.softmax((val_s - val_s[0]) * inv_temp, axis=0)
+                if 0.0 < float(top_p) < 1.0:
+                    cs_excl = mx.cumsum(p_raw, axis=0) - p_raw
+                    p_m = mx.where(cs_excl < top_p_f, p_raw, zero_f32)
+                    p_m = p_m / mx.maximum(mx.sum(p_m), eps_f32)
+                else:
+                    p_m = p_raw
+                cdf = mx.cumsum(p_m, axis=0)
+                u_v = mx.random.uniform(shape=())
+                pick = mx.minimum(mx.sum((cdf <= u_v).astype(mx.int32)), k_max_i32)
+                tok_out = ids_s[pick]
+                sm_nxt = sm_in.at[tok_out].add(pp_f32 - sm_in[tok_out]) if use_pp else sm_in
+                return tok_out.reshape(1), sm_nxt
 
-            if pos <= 8192 and (cancel_event is None or not cancel_event.is_set()):
-                nxt_arr = _step_one(tok_mx, pos)
-                mx.async_eval(nxt_arr, k_views, v_views, S_states, conv_hist)
+            if cancel_event is None or not cancel_event.is_set():
+                nxt_arr, seen_mask = _step_one(tok_mx, pos, seen_mask)
+                if use_pp:
+                    mx.async_eval(nxt_arr, seen_mask, k_views, v_views, S_states, conv_hist)
+                else:
+                    mx.async_eval(nxt_arr, k_views, v_views, S_states, conv_hist)
                 pos += 1
                 for step in range(3, max_new_tokens + 1):
                     if cancel_event is not None and cancel_event.is_set():
                         cancelled_0 = True
                         active[0] = False
                         break
-                    if pos <= 8192:
-                        nxt_next_arr = _step_one(nxt_arr, pos)
-                        mx.async_eval(nxt_next_arr, k_views, v_views, S_states, conv_hist)
-                        tok_id = int(nxt_arr[0].item())
+                    can_pipe = (pos + 2 <= kv_cap)
+                    if can_pipe:
+                        nxt_next_arr, seen_mask = _step_one(nxt_arr, pos, seen_mask)
+                        if use_pp:
+                            mx.async_eval(nxt_next_arr, seen_mask, k_views, v_views, S_states, conv_hist)
+                        else:
+                            mx.async_eval(nxt_next_arr, k_views, v_views, S_states, conv_hist)
                     else:
-                        tok_id = int(nxt_arr[0].item())
-                        if (tok_id in STOP_IDS) and not ignore_eos:
-                            dec_tokens += 1
-                            hit_eos[0] = True
-                            active[0] = False
-                            break
-                        gen_ids[0].append(tok_id)
-                        dec_tokens += 1
-                        if tok_id == THINK_CLOSE_ID and not closed_th[0]:
-                            closed_th[0] = True
-                            think_toks[0] = len(gen_ids[0])
-                        if _emit_b1_tokens(1):
-                            hit_eos[0] = True
-                            active[0] = False
-                            break
-                        nxt_arr = _step_one(mx.array([tok_id], dtype=mx.int32), pos)
-                        mx.eval(nxt_arr, k_views, v_views, S_states, conv_hist)
-                        pos += 1
-                        continue
+                        nxt_next_arr = None
+
+                    tok_id = int(nxt_arr[0].item())
                     dec_tokens += 1
                     if (tok_id in STOP_IDS) and not ignore_eos:
                         hit_eos[0] = True
@@ -1555,8 +1924,24 @@ class Sph15MetalTurboEngine:
                         hit_eos[0] = True
                         active[0] = False
                         break
-                    nxt_arr = nxt_next_arr
-                    pos += 1
+                    if nxt_next_arr is not None:
+                        nxt_arr = nxt_next_arr
+                        pos += 1
+                    else:
+                        if pos + 2 > kv_cap and kv_cap < max_seq:
+                            new_cap = min(max_seq, max(pos + 1024, kv_cap * 2))
+                            ext = new_cap - kv_cap
+                            z_ext = mx.zeros((1, N_KV_HEADS, ext, ATTN_HD), dtype=self.act_dtype)
+                            k_views = [mx.concatenate([kv, z_ext], axis=2) for kv in k_views]
+                            v_views = [mx.concatenate([vv, z_ext], axis=2) for vv in v_views]
+                            mx.eval(k_views, v_views)
+                            kv_cap = new_cap
+                        nxt_arr, seen_mask = _step_one(mx.array([tok_id], dtype=mx.int32), pos, seen_mask)
+                        if use_pp:
+                            mx.async_eval(nxt_arr, seen_mask, k_views, v_views, S_states, conv_hist)
+                        else:
+                            mx.async_eval(nxt_arr, k_views, v_views, S_states, conv_hist)
+                        pos += 1
 
                 if active[0] and not cancelled_0:
                     tok_id = int(nxt_arr[0].item())
@@ -1570,30 +1955,10 @@ class Sph15MetalTurboEngine:
                             think_toks[0] = len(gen_ids[0])
                         if _emit_b1_tokens(1):
                             hit_eos[0] = True
-            else:
-                for step in range(2, max_new_tokens + 1):
-                    if cancel_event is not None and cancel_event.is_set():
-                        cancelled_0 = True
-                        active[0] = False
-                        break
-                    nxt_arr = _step_one(tok_mx, pos)
-                    mx.eval(nxt_arr, k_views, v_views, S_states, conv_hist)
-                    tok_id = int(nxt_arr[0].item())
-                    dec_tokens += 1
-                    if (tok_id in STOP_IDS) and not ignore_eos:
-                        hit_eos[0] = True
-                        active[0] = False
-                        break
-                    gen_ids[0].append(tok_id)
-                    if tok_id == THINK_CLOSE_ID and not closed_th[0]:
-                        closed_th[0] = True
-                        think_toks[0] = len(gen_ids[0])
-                    if _emit_b1_tokens(1):
-                        hit_eos[0] = True
-                        active[0] = False
-                        break
-                    tok_mx = nxt_arr
-                    pos += 1
+            k_cache_flat = k_views
+            v_cache_flat = v_views
+            if seen_mask is not None:
+                del seen_mask
         elif max_new_tokens > 1:
             ar_mx = mx.arange(max_seq, dtype=mx.int32)[None, :]
             neg_inf_val = -60000.0 if self.act_dtype == mx.float16 else -1.0e9
