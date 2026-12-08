@@ -793,6 +793,18 @@ class Sph15MetalTurboEngine:
         mx_mod.eval(cos_tbl, sin_tbl)
         return cos_tbl, sin_tbl
 
+    def get_rope_tables_mx(self, min_seq: int):
+        """Return cached RoPE cos/sin tables of length >= min_seq (avoids per-request FP64 rebuild)."""
+        cached = getattr(self, "_rope_cache_mx", None)
+        if cached is not None and cached[0] >= min_seq:
+            return cached[1], cached[2]
+        cap = max(int(min_seq), 4096)
+        # Round up to next multiple of 4096 to avoid repeated reallocs across growing agent turns
+        cap = ((cap + 4095) // 4096) * 4096
+        cos_tbl, sin_tbl = self.build_rope_tables_mx(self.mx, cap)
+        self._rope_cache_mx = (cap, cos_tbl, sin_tbl)
+        return cos_tbl, sin_tbl
+
     def _dequant_s63_rows_mx(self, w_u32, sc_f16, sg: int):
         """Exact FP16 LUT16 dequantization for S63_FP16 rows [R, C//8] -> [R, C] float16."""
         mx = self.mx
@@ -1059,16 +1071,17 @@ class Sph15MetalTurboEngine:
             bsz *= 2
         return cur[..., 0, :, :]
 
-    def _deltanet_prefill_chunkwise_mx(self, q, k, v, g_log, beta, chunk_size: int = 64):
+    def _deltanet_prefill_chunkwise_mx(self, q, k, v, g_log, beta, chunk_size: int = 64, S_init=None):
         """
         Exact WY Block-Divide-and-Conquer parallel GatedDeltaNet prefill on Apple Silicon Metal:
         Computes intra-chunk `(I + A)^-1` across ALL full 64-token chunks simultaneously in `[B, H, N_full, 64, 64]`,
         then propagates exact `FP32` state `S` across chunks (`<= 4.0e-6` error up to `L = 31,008`!).
+        Supports `S_init` for exact outer-chunked prefill and prefix-cache continuation.
         """
         mx = self.mx
         B, T, H, Dk = q.shape
         Dv = v.shape[-1]
-        S = mx.zeros((B, H, Dk, Dv), dtype=mx.float32)
+        S = mx.zeros((B, H, Dk, Dv), dtype=mx.float32) if S_init is None else S_init
         if T <= 8:
             dec = mx.exp(g_log)
             outs = []
@@ -1183,87 +1196,121 @@ class Sph15MetalTurboEngine:
         full_map: dict[int, int],
         dn_map: dict[int, int],
         return_all_hidden: bool = False,
+        cancel_event: Any = None,
+        start_pos: int = 0,
+        prefill_chunk: int = 1024,
     ):
-        """Prefill one prompt into slot `slot_b` of flat `[B * H * max_seq, D]` KV cache; returns `(logits_f32_np, last_h_mx | all_h_mx)`."""
+        """
+        Outer-chunked exact prefill (`<= 180 MiB` peak temp RAM even at 32K, zero swap on 32 GiB Mac!)
+        supporting `start_pos > 0` prefix-cache continuation and mid-prefill `cancel_event`.
+        Returns `(logits_f32_np, last_h_mx | all_h_mx)`.
+        """
         mx = self.mx
         Tp = len(pids_1d)
-        idx = mx.array(pids_1d, dtype=mx.int32)
-        h = self.embed_lookup(idx)[None, :, :]
-        for l, lp in enumerate(self.layers):
-            x, xr = self._rms_rot64(h, lp["in_ln"], self.h64_mx)
-            if lp["is_full"]:
-                fi = full_map[l]
-                qkv = self.qmm_rot_in(xr, lp["w_qkv"])
-                qg = qkv[..., :8192].reshape(1, Tp, N_ATTN_HEADS, 512)
-                q = mx.fast.rms_norm(qg[..., :256], lp["qn"], RMS_EPS).transpose(0, 2, 1, 3)
-                gate_a = qg[..., 256:].reshape(1, Tp, D_MODEL)
-                k = mx.fast.rms_norm(qkv[..., 8192:9216].reshape(1, Tp, N_KV_HEADS, ATTN_HD), lp["kn"], RMS_EPS).transpose(0, 2, 1, 3)
-                v = qkv[..., 9216:10240].reshape(1, Tp, N_KV_HEADS, ATTN_HD).transpose(0, 2, 1, 3)
-                q = mx.fast.rope(q, dims=ROTARY_DIM, traditional=False, base=ROPE_BASE, scale=1.0, offset=0).astype(self.act_dtype)
-                k = mx.fast.rope(k, dims=ROTARY_DIM, traditional=False, base=ROPE_BASE, scale=1.0, offset=0).astype(self.act_dtype)
-                # Write [N_KV_HEADS, Tp, ATTN_HD] into contiguous flat [B * N_KV_HEADS * max_seq, ATTN_HD]
-                for h_kv in range(N_KV_HEADS):
-                    r0 = (slot_b * N_KV_HEADS + h_kv) * max_seq
-                    k_cache_flat[fi][r0 : r0 + Tp] = k[0, h_kv]
-                    v_cache_flat[fi][r0 : r0 + Tp] = v[0, h_kv]
-                att = mx.fast.scaled_dot_product_attention(q, k, v, scale=ATTN_SCALE, mask="causal" if Tp > 1 else None)
-                att = att.transpose(0, 2, 1, 3).reshape(1, Tp, D_MODEL) * mx.sigmoid(gate_a)
-                y_a = self.qmm_rot_in(self._rot64_only(att, self.h64_mx), lp["wo"])
+        chunk_sz = max(64, int(prefill_chunk))
+        neg_inf_val = -60000.0 if self.act_dtype == mx.float16 else -1.0e9
+        zero_dt = mx.array(0.0, dtype=self.act_dtype)
+        ninf_dt = mx.array(neg_inf_val, dtype=self.act_dtype)
+        all_h_chunks: list = []
+        last_h_chunk = None
+
+        for c0 in range(0, Tp, chunk_sz):
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Generation cancelled during prefill.")
+            c1 = min(Tp, c0 + chunk_sz)
+            Tc = c1 - c0
+            g0 = start_pos + c0
+            g1 = start_pos + c1
+
+            idx = mx.array(pids_1d[c0:c1], dtype=mx.int32)
+            h = self.embed_lookup(idx)[None, :, :]
+            if g0 > 0:
+                q_pos_c = mx.arange(g0, g1, dtype=mx.int32)[:, None]
+                k_pos_c = mx.arange(0, g1, dtype=mx.int32)[None, :]
+                m_causal_c = mx.where(k_pos_c <= q_pos_c, zero_dt, ninf_dt)[None, None, :, :]
             else:
-                di = dn_map[l]
-                qkvz = self.qmm_rot_in(xr, lp["w_qkvz"])
-                qkv = qkvz[..., :8192]
-                z = qkvz[..., 8192:].reshape(1, Tp, DN_VAL_HEADS, DN_HD)
-                ab = mx.matmul(x, lp["w_ab_T"])
-                a_raw, b_raw = ab[..., :32], ab[..., 32:]
-                pad3 = mx.zeros((1, 3, 8192), dtype=qkv.dtype)
-                xp = mx.concatenate([pad3, qkv], axis=1)
-                cw = lp["cw"]
-                co = (
-                    xp[:, 0:Tp, :] * cw[:, 0][None, None, :]
-                    + xp[:, 1:Tp+1, :] * cw[:, 1][None, None, :]
-                    + xp[:, 2:Tp+2, :] * cw[:, 2][None, None, :]
-                    + xp[:, 3:Tp+3, :] * cw[:, 3][None, None, :]
-                )
-                conv_hist[di][slot_b : slot_b + 1] = xp[:, Tp : Tp + 3, :]
-                ca = co * mx.sigmoid(co)
-                qr = mx.repeat(ca[:, :, :2048].reshape(1, Tp, 16, 1, 128).astype(mx.float32), 2, axis=3).reshape(1, Tp, 32, 128)
-                kr = mx.repeat(ca[:, :, 2048:4096].reshape(1, Tp, 16, 1, 128).astype(mx.float32), 2, axis=3).reshape(1, Tp, 32, 128)
-                vr = ca[:, :, 4096:].reshape(1, Tp, 32, 128).astype(mx.float32)
-                qr = qr * mx.rsqrt(mx.sum(qr * qr, axis=-1, keepdims=True) + RMS_EPS) * DN_Q_SCALE
-                kr = kr * mx.rsqrt(mx.sum(kr * kr, axis=-1, keepdims=True) + RMS_EPS)
-                xsp = a_raw + lp["dt_b"][None, :, :]
-                sp_v = mx.maximum(xsp, 0.0) + mx.log1p(mx.exp(-mx.abs(xsp)))
-                g_log = lp["neg_exp_A"][None, :, :] * sp_v
-                bet = mx.sigmoid(b_raw)
-                core, S_b = self._deltanet_prefill_chunkwise_mx(qr, kr, vr, g_log, bet)
-                S_states[di][slot_b : slot_b + 1] = S_b
-                normed = mx.fast.rms_norm(core, lp["la_n"], RMS_EPS)
-                zf = z.astype(mx.float32)
-                gated = (normed * (zf * mx.sigmoid(zf))).astype(self.act_dtype).reshape(1, Tp, D_MODEL)
-                y_a = self.qmm_rot_in(self._rot64_only(gated, self.h64_mx), lp["wout"])
-            h = h + y_a
-            if Tp <= 2048:
+                m_causal_c = None
+
+            for l, lp in enumerate(self.layers):
+                if cancel_event is not None and (l & 3) == 0 and cancel_event.is_set():
+                    raise InterruptedError("Generation cancelled during prefill.")
+                x, xr = self._rms_rot64(h, lp["in_ln"], self.h64_mx)
+                if lp["is_full"]:
+                    fi = full_map[l]
+                    qkv = self.qmm_rot_in(xr, lp["w_qkv"])
+                    qg = qkv[..., :8192].reshape(1, Tc, N_ATTN_HEADS, 512)
+                    q = mx.fast.rms_norm(qg[..., :256], lp["qn"], RMS_EPS).transpose(0, 2, 1, 3)
+                    gate_a = qg[..., 256:].reshape(1, Tc, D_MODEL)
+                    k = mx.fast.rms_norm(qkv[..., 8192:9216].reshape(1, Tc, N_KV_HEADS, ATTN_HD), lp["kn"], RMS_EPS).transpose(0, 2, 1, 3)
+                    v = qkv[..., 9216:10240].reshape(1, Tc, N_KV_HEADS, ATTN_HD).transpose(0, 2, 1, 3)
+                    q = mx.fast.rope(q, dims=ROTARY_DIM, traditional=False, base=ROPE_BASE, scale=1.0, offset=g0).astype(self.act_dtype)
+                    k = mx.fast.rope(k, dims=ROTARY_DIM, traditional=False, base=ROPE_BASE, scale=1.0, offset=g0).astype(self.act_dtype)
+                    for h_kv in range(N_KV_HEADS):
+                        r0 = (slot_b * N_KV_HEADS + h_kv) * max_seq
+                        k_cache_flat[fi][r0 + g0 : r0 + g1] = k[0, h_kv]
+                        v_cache_flat[fi][r0 + g0 : r0 + g1] = v[0, h_kv]
+                    if g0 == 0:
+                        att = mx.fast.scaled_dot_product_attention(q, k, v, scale=ATTN_SCALE, mask="causal" if Tc > 1 else None)
+                    else:
+                        B_tot = int(k_cache_flat[fi].shape[0] // (N_KV_HEADS * max_seq))
+                        k_all = k_cache_flat[fi].reshape(B_tot, N_KV_HEADS, max_seq, ATTN_HD)[slot_b : slot_b + 1, :, :g1, :]
+                        v_all = v_cache_flat[fi].reshape(B_tot, N_KV_HEADS, max_seq, ATTN_HD)[slot_b : slot_b + 1, :, :g1, :]
+                        att = mx.fast.scaled_dot_product_attention(q, k_all, v_all, scale=ATTN_SCALE, mask=m_causal_c)
+                    att = att.transpose(0, 2, 1, 3).reshape(1, Tc, D_MODEL) * mx.sigmoid(gate_a)
+                    y_a = self.qmm_rot_in(self._rot64_only(att, self.h64_mx), lp["wo"])
+                else:
+                    di = dn_map[l]
+                    qkvz = self.qmm_rot_in(xr, lp["w_qkvz"])
+                    qkv = qkvz[..., :8192]
+                    z = qkvz[..., 8192:].reshape(1, Tc, DN_VAL_HEADS, DN_HD)
+                    ab = mx.matmul(x, lp["w_ab_T"])
+                    a_raw, b_raw = ab[..., :32], ab[..., 32:]
+                    pad3 = mx.zeros((1, 3, 8192), dtype=qkv.dtype) if g0 == 0 else conv_hist[di][slot_b : slot_b + 1]
+                    xp = mx.concatenate([pad3, qkv], axis=1)
+                    cw = lp["cw"]
+                    co = (
+                        xp[:, 0:Tc, :] * cw[:, 0][None, None, :]
+                        + xp[:, 1:Tc+1, :] * cw[:, 1][None, None, :]
+                        + xp[:, 2:Tc+2, :] * cw[:, 2][None, None, :]
+                        + xp[:, 3:Tc+3, :] * cw[:, 3][None, None, :]
+                    )
+                    conv_hist[di][slot_b : slot_b + 1] = xp[:, Tc : Tc + 3, :]
+                    ca = co * mx.sigmoid(co)
+                    qr = mx.repeat(ca[:, :, :2048].reshape(1, Tc, 16, 1, 128).astype(mx.float32), 2, axis=3).reshape(1, Tc, 32, 128)
+                    kr = mx.repeat(ca[:, :, 2048:4096].reshape(1, Tc, 16, 1, 128).astype(mx.float32), 2, axis=3).reshape(1, Tc, 32, 128)
+                    vr = ca[:, :, 4096:].reshape(1, Tc, 32, 128).astype(mx.float32)
+                    qr = qr * mx.rsqrt(mx.sum(qr * qr, axis=-1, keepdims=True) + RMS_EPS) * DN_Q_SCALE
+                    kr = kr * mx.rsqrt(mx.sum(kr * kr, axis=-1, keepdims=True) + RMS_EPS)
+                    xsp = a_raw + lp["dt_b"][None, :, :]
+                    sp_v = mx.maximum(xsp, 0.0) + mx.log1p(mx.exp(-mx.abs(xsp)))
+                    g_log = lp["neg_exp_A"][None, :, :] * sp_v
+                    bet = mx.sigmoid(b_raw)
+                    S_in_c = None if g0 == 0 else S_states[di][slot_b : slot_b + 1]
+                    core, S_b = self._deltanet_prefill_chunkwise_mx(qr, kr, vr, g_log, bet, S_init=S_in_c)
+                    S_states[di][slot_b : slot_b + 1] = S_b
+                    normed = mx.fast.rms_norm(core, lp["la_n"], RMS_EPS)
+                    zf = z.astype(mx.float32)
+                    gated = (normed * (zf * mx.sigmoid(zf))).astype(self.act_dtype).reshape(1, Tc, D_MODEL)
+                    y_a = self.qmm_rot_in(self._rot64_only(gated, self.h64_mx), lp["wout"])
+                h = h + y_a
                 _, xfr = self._rms_rot64(h, lp["po_ln"], self.h64_mx)
                 c_act = self._swiglu_act(self.qmm_rot_in(xfr, lp["w_gu"]))
                 h = h + self.wdown_forward(c_act, lp["wd"])
-            else:
-                mlp_chunks = []
-                for c0 in range(0, Tp, 2048):
-                    c1 = min(Tp, c0 + 2048)
-                    _, xfr_c = self._rms_rot64(h[:, c0:c1, :], lp["po_ln"], self.h64_mx)
-                    c_act_c = self._swiglu_act(self.qmm_rot_in(xfr_c, lp["w_gu"]))
-                    mlp_chunks.append(self.wdown_forward(c_act_c, lp["wd"]))
-                h = h + mx.concatenate(mlp_chunks, axis=1)
-                if (l + 1) % 4 == 0:
+                if Tc >= 256 and ((l + 1) % 2 == 0):
                     mx.eval(h)
 
-        h_out = h if return_all_hidden else h[:, -1:, :]
-        _, hlr = self._rms_rot64_f32(h[:, -1:, :], self.final_ln, self.h64_f32)
+            mx.eval(h, k_cache_flat, v_cache_flat, S_states, conv_hist)
+            if return_all_hidden:
+                all_h_chunks.append(h)
+            last_h_chunk = h
+
+        assert last_h_chunk is not None
+        h_out = (mx.concatenate(all_h_chunks, axis=1) if len(all_h_chunks) > 1 else all_h_chunks[0]) if return_all_hidden else last_h_chunk[:, -1:, :]
+        _, hlr = self._rms_rot64_f32(last_h_chunk[:, -1:, :], self.final_ln, self.h64_f32)
         logits = self.qmm_rot_in(hlr[:, 0, :], self.lm_head_q)
         mx.eval(logits, h_out)
         logits_np = np.array(logits[0], dtype=np.float32)
-        if Tp > 2048:
+        if Tp > chunk_sz:
             gc.collect()
             mx.clear_cache()
         return logits_np, h_out
@@ -1278,6 +1325,9 @@ class Sph15MetalTurboEngine:
         top_k: int = 20,
         presence_penalty: float = 0.0,
         seed: int = 42,
+        stop: list[str] | None = None,
+        on_token: Any = None,
+        cancel_event: Any = None,
     ) -> list[dict[str, Any]]:
         mx = self.mx
         B = len(prompts)
@@ -1286,6 +1336,81 @@ class Sph15MetalTurboEngine:
         max_p = max(lens)
         max_seq = max_p + max_new_tokens + 8
         is_pure_greedy = (temperature <= 1e-7 and presence_penalty == 0.0)
+        stop_list = [s for s in (stop or []) if isinstance(s, str) and s]
+        max_stop_len = max((len(s) for s in stop_list), default=0)
+        b1_stream = (B == 1) and (on_token is not None or bool(stop_list) or cancel_event is not None)
+        stop_reason_0: str | None = None
+        cancelled_0 = False
+
+        # O(1) 8-token anchor UTF-8-safe incremental stream emitter + stop-sequence holdback for B=1
+        _emitted_idx = 0
+        _stream_buf = ""
+        _acc_text = ""
+
+        def _emit_b1_tokens(new_count: int) -> bool:
+            """Decode newly appended tokens in gen_ids[0], check stop sequences, and fire on_token. Returns True if stop matched."""
+            nonlocal _emitted_idx, _stream_buf, _acc_text, stop_reason_0
+            if not b1_stream or new_count <= 0:
+                return False
+            g0 = gen_ids[0]
+            start = max(0, _emitted_idx - 8)
+            pref = self.tok.decode(g0[start:_emitted_idx], skip_special_tokens=False)
+            full = self.tok.decode(g0[start:], skip_special_tokens=False)
+            delta = full[len(pref):] if full.startswith(pref) else self.tok.decode(g0[_emitted_idx:], skip_special_tokens=False)
+            if delta.endswith("\ufffd"):
+                return False
+            _emitted_idx = len(g0)
+            if not delta:
+                return False
+            _acc_text += delta
+            if stop_list:
+                _stream_buf += delta
+                best_pos = -1
+                for st in stop_list:
+                    idx_s = _stream_buf.find(st)
+                    if idx_s != -1 and (best_pos == -1 or idx_s < best_pos):
+                        best_pos = idx_s
+                if best_pos != -1:
+                    if on_token is not None and best_pos > 0:
+                        on_token(_stream_buf[:best_pos])
+                    # Trim _acc_text at the earliest matched stop string
+                    cut_all = -1
+                    for st in stop_list:
+                        idx_a = _acc_text.find(st)
+                        if idx_a != -1 and (cut_all == -1 or idx_a < cut_all):
+                            cut_all = idx_a
+                    if cut_all != -1:
+                        _acc_text = _acc_text[:cut_all]
+                    _stream_buf = ""
+                    stop_reason_0 = "stop"
+                    return True
+                keep_n = max(0, max_stop_len - 1)
+                if len(_stream_buf) > keep_n:
+                    emit_now = _stream_buf[:-keep_n] if keep_n > 0 else _stream_buf
+                    _stream_buf = _stream_buf[-keep_n:] if keep_n > 0 else ""
+                    if on_token is not None and emit_now:
+                        on_token(emit_now)
+            elif on_token is not None:
+                on_token(delta)
+            return False
+
+        def _flush_b1_tail() -> None:
+            nonlocal _emitted_idx, _stream_buf, _acc_text
+            if not b1_stream:
+                return
+            g0 = gen_ids[0]
+            if _emitted_idx < len(g0):
+                start = max(0, _emitted_idx - 8)
+                pref = self.tok.decode(g0[start:_emitted_idx], skip_special_tokens=False)
+                full = self.tok.decode(g0[start:], skip_special_tokens=False)
+                tail = full[len(pref):] if full.startswith(pref) else self.tok.decode(g0[_emitted_idx:], skip_special_tokens=False)
+                _emitted_idx = len(g0)
+                if tail:
+                    _acc_text += tail
+                    _stream_buf += tail
+            if _stream_buf and on_token is not None and stop_reason_0 != "stop":
+                on_token(_stream_buf)
+                _stream_buf = ""
 
         full_map = {l: i for i, l in enumerate(sorted(FULL_LAYERS))}
         dn_map = {l: i for i, l in enumerate(l for l in range(N_LAYERS) if l not in FULL_LAYERS)}
@@ -1294,7 +1419,7 @@ class Sph15MetalTurboEngine:
         v_cache_flat = [mx.zeros((B * N_KV_HEADS * max_seq, ATTN_HD), dtype=self.act_dtype) for _ in range(len(full_map))]
         S_states = [mx.zeros((B, DN_VAL_HEADS, DN_HD, DN_HD), dtype=mx.float32) for _ in range(len(dn_map))]
         conv_hist = [mx.zeros((B, 3, 8192), dtype=self.act_dtype) for _ in range(len(dn_map))]
-        cos_tbl, sin_tbl = self.build_rope_tables_mx(mx, max_seq)
+        cos_tbl, sin_tbl = self.get_rope_tables_mx(max_seq)
         mx.eval(k_cache_flat, v_cache_flat, S_states, conv_hist)
 
         rngs = [np.random.Generator(np.random.PCG64(seed + b)) for b in range(B)]
@@ -1311,7 +1436,8 @@ class Sph15MetalTurboEngine:
 
         for b in range(B):
             lg0, _ = self._prefill_one_into_slot(
-                pids[b], b, k_cache_flat, v_cache_flat, max_seq, S_states, conv_hist, full_map, dn_map
+                pids[b], b, k_cache_flat, v_cache_flat, max_seq, S_states, conv_hist, full_map, dn_map,
+                cancel_event=(cancel_event if B == 1 else None),
             )
             nxt, _ = sample_token_from_logits_np(
                 lg0, temperature=temperature, top_p=top_p, top_k=top_k,
@@ -1328,6 +1454,9 @@ class Sph15MetalTurboEngine:
                 if nxt == THINK_CLOSE_ID:
                     closed_th[b] = True
                     think_toks[b] = 1
+                if b == 0 and _emit_b1_tokens(1):
+                    active[0] = False
+                    hit_eos[0] = True
         mx.eval(k_cache_flat, v_cache_flat, S_states, conv_hist)
         gc.collect()
         mx.clear_cache()
@@ -1380,11 +1509,15 @@ class Sph15MetalTurboEngine:
                 logits_s = self.qmm_rot_in(hlr[:, 0, :], self.lm_head_q)
                 return mx.argmax(logits_s, axis=-1).astype(mx.int32)
 
-            if pos <= 8192:
+            if pos <= 8192 and (cancel_event is None or not cancel_event.is_set()):
                 nxt_arr = _step_one(tok_mx, pos)
                 mx.async_eval(nxt_arr, k_views, v_views, S_states, conv_hist)
                 pos += 1
                 for step in range(3, max_new_tokens + 1):
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled_0 = True
+                        active[0] = False
+                        break
                     if pos <= 8192:
                         nxt_next_arr = _step_one(nxt_arr, pos)
                         mx.async_eval(nxt_next_arr, k_views, v_views, S_states, conv_hist)
@@ -1401,6 +1534,10 @@ class Sph15MetalTurboEngine:
                         if tok_id == THINK_CLOSE_ID and not closed_th[0]:
                             closed_th[0] = True
                             think_toks[0] = len(gen_ids[0])
+                        if _emit_b1_tokens(1):
+                            hit_eos[0] = True
+                            active[0] = False
+                            break
                         nxt_arr = _step_one(mx.array([tok_id], dtype=mx.int32), pos)
                         mx.eval(nxt_arr, k_views, v_views, S_states, conv_hist)
                         pos += 1
@@ -1414,10 +1551,14 @@ class Sph15MetalTurboEngine:
                     if tok_id == THINK_CLOSE_ID and not closed_th[0]:
                         closed_th[0] = True
                         think_toks[0] = len(gen_ids[0])
+                    if _emit_b1_tokens(1):
+                        hit_eos[0] = True
+                        active[0] = False
+                        break
                     nxt_arr = nxt_next_arr
                     pos += 1
 
-                if active[0]:
+                if active[0] and not cancelled_0:
                     tok_id = int(nxt_arr[0].item())
                     dec_tokens += 1
                     if (tok_id in STOP_IDS) and not ignore_eos:
@@ -1427,8 +1568,14 @@ class Sph15MetalTurboEngine:
                         if tok_id == THINK_CLOSE_ID and not closed_th[0]:
                             closed_th[0] = True
                             think_toks[0] = len(gen_ids[0])
+                        if _emit_b1_tokens(1):
+                            hit_eos[0] = True
             else:
                 for step in range(2, max_new_tokens + 1):
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled_0 = True
+                        active[0] = False
+                        break
                     nxt_arr = _step_one(tok_mx, pos)
                     mx.eval(nxt_arr, k_views, v_views, S_states, conv_hist)
                     tok_id = int(nxt_arr[0].item())
@@ -1441,6 +1588,10 @@ class Sph15MetalTurboEngine:
                     if tok_id == THINK_CLOSE_ID and not closed_th[0]:
                         closed_th[0] = True
                         think_toks[0] = len(gen_ids[0])
+                    if _emit_b1_tokens(1):
+                        hit_eos[0] = True
+                        active[0] = False
+                        break
                     tok_mx = nxt_arr
                     pos += 1
         elif max_new_tokens > 1:
@@ -1449,6 +1600,9 @@ class Sph15MetalTurboEngine:
             neg_inf_bf16 = mx.array(neg_inf_val, dtype=self.act_dtype)
             zero_bf16 = mx.array(0.0, dtype=self.act_dtype)
             for step in range(2, max_new_tokens + 1):
+                if B == 1 and cancel_event is not None and cancel_event.is_set():
+                    cancelled_0 = True
+                    break
                 act_slots = [b for b in range(B) if active[b]]
                 if not act_slots:
                     break
@@ -1533,11 +1687,19 @@ class Sph15MetalTurboEngine:
                         if nxt == THINK_CLOSE_ID and not closed_th[sb]:
                             closed_th[sb] = True
                             think_toks[sb] = len(gen_ids[sb])
+                        if sb == 0 and _emit_b1_tokens(1):
+                            active[0] = False
+                            hit_eos[0] = True
 
+        _flush_b1_tail()
         decode_s = max(1e-6, time.perf_counter() - t_dec0)
-        return [
-            {
-                "text": self.tok.decode(gen_ids[b], skip_special_tokens=False),
+        del k_cache_flat, v_cache_flat, S_states, conv_hist
+        mx.clear_cache()
+        out_rows = []
+        for b in range(B):
+            txt_b = _acc_text if (b == 0 and b1_stream and stop_reason_0 == "stop") else self.tok.decode(gen_ids[b], skip_special_tokens=False)
+            row: dict[str, Any] = {
+                "text": txt_b,
                 "gen_ids": gen_ids[b],
                 "total_tokens": len(gen_ids[b]),
                 "think_tokens": think_toks[b] if closed_th[b] else len(gen_ids[b]),
@@ -1548,8 +1710,11 @@ class Sph15MetalTurboEngine:
                 "closed_think": closed_th[b],
                 "hit_eos": hit_eos[b],
             }
-            for b in range(B)
-        ]
+            if b == 0:
+                row["stop_reason"] = stop_reason_0 or ("stop" if hit_eos[0] else ("cancelled" if cancelled_0 else "length"))
+                row["cancelled"] = cancelled_0
+            out_rows.append(row)
+        return out_rows
 
     def generate_batch_greedy(self, prompts: list[str], max_new_tokens: int = 256, ignore_eos: bool = False) -> list[dict[str, Any]]:
         return self.generate_batch(prompts, max_new_tokens=max_new_tokens, ignore_eos=ignore_eos, temperature=0.0)

@@ -781,14 +781,21 @@ class CuckooRuntimeBridge:
                     res_box["out"] = self._generate_on_gpu(**kwargs)
                 except BaseException as exc:
                     res_box["err"] = exc
-                    # Clean CUDA allocator on OOM / cancellation so subsequent requests stay healthy
+                    # Clean GPU/Metal allocator on OOM / cancellation so subsequent requests stay healthy
                     gc.collect()
-                    try:
-                        import torch
-                        if torch.cuda.is_available():
-                            torch.cuda.empty_cache()
-                    except Exception:
-                        pass
+                    if self.backend == "metal":
+                        try:
+                            import mlx.core as mx
+                            mx.clear_cache()
+                        except Exception:
+                            pass
+                    else:
+                        try:
+                            import torch
+                            if torch.cuda.is_available():
+                                torch.cuda.empty_cache()
+                        except Exception:
+                            pass
                 finally:
                     done_ev.set()
 
@@ -850,7 +857,7 @@ class CuckooRuntimeBridge:
             )
         if self.backend == "metal":
             if self.spec is not None:
-                out = self.spec.generate_b1_speculative_k(
+                return self.spec.generate_b1_speculative_k(
                     prompt_formatted,
                     draft_steps=self.draft_steps,
                     max_new_tokens=max_tokens,
@@ -859,20 +866,22 @@ class CuckooRuntimeBridge:
                     top_k=top_k,
                     presence_penalty=presence_penalty,
                     seed=seed,
+                    stop=stop,
+                    on_token=on_token,
+                    cancel_event=cancel_event,
                 )
-            else:
-                out = self.engine.generate_batch(
-                    [prompt_formatted],
-                    max_new_tokens=max_tokens,
-                    temperature=temperature,
-                    top_p=top_p,
-                    top_k=top_k,
-                    presence_penalty=presence_penalty,
-                    seed=seed,
-                )[0]
-            if on_token is not None and out.get("text"):
-                on_token(out["text"])
-            return out
+            return self.engine.generate_batch(
+                [prompt_formatted],
+                max_new_tokens=max_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                top_k=top_k,
+                presence_penalty=presence_penalty,
+                seed=seed,
+                stop=stop,
+                on_token=on_token,
+                cancel_event=cancel_event,
+            )[0]
 
         out = self.engine.generate_b1_cudagraph(
             prompt_formatted,
@@ -978,7 +987,41 @@ def _coalesce_int(req: dict[str, Any], opts: dict[str, Any], key: str, default: 
     return int(default if v is None else v)
 
 
-def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_thinking: bool):
+def _is_utility_short_title_request(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> bool:
+    """Detect background session-title generation requests (e.g. Goose `session_name.md`) that stall GPU if thinking stays on."""
+    if tools:
+        return False
+    if not messages or not isinstance(messages[0], dict):
+        return False
+    if messages[0].get("role") not in ("system", "developer"):
+        return False
+    sys_txt = _extract_message_text(messages[0].get("content", "")).lstrip().lower()
+    return (
+        sys_txt.startswith("generate a short title")
+        or sys_txt.startswith("generate a concise, 3-5 word title")
+        or sys_txt.startswith("create a concise title")
+    )
+
+
+def _make_handler(
+    bridge: CuckooRuntimeBridge,
+    default_max_tokens: int,
+    include_thinking: bool,
+    default_enable_thinking: bool = True,
+    log_requests_path: Path | None = None,
+):
+    _log_lock = threading.Lock()
+
+    def _log_req_event(rec: dict[str, Any]) -> None:
+        if log_requests_path is None:
+            return
+        try:
+            log_requests_path.parent.mkdir(parents=True, exist_ok=True)
+            with _log_lock, log_requests_path.open("a", encoding="utf-8") as lf:
+                lf.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -1128,7 +1171,23 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
             top_k = max(0, _coalesce_int(req, opts, "top_k", 20))
             seed = _coalesce_int(req, opts, "seed", 42)
             et_val = req.get("enable_thinking")
-            enable_thinking = True if et_val is None else bool(et_val)
+            if et_val is not None:
+                enable_thinking = bool(et_val)
+            else:
+                re_val = str(req.get("reasoning_effort", "")).strip().lower()
+                if re_val in ("none", "off", "disabled", "false", "0"):
+                    enable_thinking = False
+                elif re_val in ("low", "medium", "high", "xhigh"):
+                    enable_thinking = True
+                else:
+                    enable_thinking = bool(default_enable_thinking)
+                # Prevent background title-generation calls from spending 2K thinking tokens ahead of user turns
+                msgs_raw = req.get("messages") if isinstance(req.get("messages"), list) else []
+                tools_raw = req.get("tools") if isinstance(req.get("tools"), list) else None
+                if _is_utility_short_title_request(msgs_raw, tools_raw):
+                    enable_thinking = False
+                    if raw_max is None:
+                        max_tok = min(max_tok, 64)
             stop = _normalize_stop(req.get("stop") if req.get("stop") is not None else opts.get("stop"))
             stream_opts = req.get("stream_options") if isinstance(req.get("stream_options"), dict) else {}
             return {
@@ -1160,6 +1219,28 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
             cid = f"chatcmpl-{uuid.uuid4().hex[:16]}"
             created = int(time.time())
             model_name = str(req.get("model") or bridge.model_id)
+            t_req_start = time.perf_counter()
+            if log_requests_path is not None:
+                _log_req_event({
+                    "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "event": "request",
+                    "cid": cid,
+                    "keys": sorted(req.keys()),
+                    "model": model_name,
+                    "stream": bool(req.get("stream")),
+                    "stream_options": req.get("stream_options"),
+                    "max_tokens": req.get("max_tokens"),
+                    "max_completion_tokens": req.get("max_completion_tokens"),
+                    "temperature": req.get("temperature"),
+                    "tool_choice": tool_choice,
+                    "parallel_tool_calls": req.get("parallel_tool_calls"),
+                    "n_tools": len(tools) if tools else 0,
+                    "tool_names": [((t.get("function") or {}).get("name") or t.get("name")) for t in (tools or []) if isinstance(t, dict)],
+                    "n_messages": len(messages),
+                    "roles": [m.get("role") for m in messages if isinstance(m, dict)],
+                    "prompt_tokens": prompt_tokens,
+                    "first_sys_preview": _extract_message_text(messages[0].get("content", ""))[:120] if messages and isinstance(messages[0], dict) else "",
+                })
 
             if req.get("stream"):
                 tok_q: queue.Queue[str | None] = queue.Queue()
@@ -1299,6 +1380,23 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
                             },
                         })
                     self._write_sse("[DONE]")
+                    if log_requests_path is not None:
+                        _log_req_event({
+                            "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "event": "response_stream",
+                            "cid": cid,
+                            "prompt_tokens": prompt_tokens,
+                            "completion_tokens": int(out.get("total_tokens", 0)),
+                            "prefill_s": round(float(out.get("prefill_s", 0.0)), 3),
+                            "decode_s": round(float(out.get("decode_s", 0.0)), 3),
+                            "decode_tok_s": round(float(out.get("decode_tok_s", 0.0)), 2),
+                            "elapsed_s": round(time.perf_counter() - t_req_start, 3),
+                            "finish_reason": finish,
+                            "n_tool_calls": len(parsed_calls),
+                            "tool_calls_names": [tc["function"]["name"] for tc in parsed_calls],
+                            "closed_think": bool(out.get("closed_think", False)),
+                            "prefix_cache_hit": bool(out.get("prefix_cache_hit", False)),
+                        })
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     cancel_ev.set()
                 finally:
@@ -1344,6 +1442,22 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
                 msg_obj["tool_calls"] = parsed_calls
 
             comp_toks = int(out["total_tokens"])
+            if log_requests_path is not None:
+                _log_req_event({
+                    "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "event": "response_sync",
+                    "cid": cid,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": comp_toks,
+                    "prefill_s": round(float(out.get("prefill_s", 0.0)), 3),
+                    "decode_s": round(float(out.get("decode_s", 0.0)), 3),
+                    "decode_tok_s": round(float(out.get("decode_tok_s", 0.0)), 2),
+                    "elapsed_s": round(time.perf_counter() - t_req_start, 3),
+                    "finish_reason": finish,
+                    "n_tool_calls": len(parsed_calls),
+                    "tool_calls_names": [tc["function"]["name"] for tc in parsed_calls],
+                    "closed_think": bool(out.get("closed_think", False)),
+                })
             self._send_json(200, {
                 "id": cid,
                 "object": "chat.completion",
@@ -1469,6 +1583,8 @@ def main() -> None:
     ap.add_argument("--model-id", type=str, default="cuckoo-v1")
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--include-thinking", action="store_true", help="Include <think> block inside assistant content")
+    ap.add_argument("--no-thinking", action="store_true", help="Default to direct answers without <think> blocks unless requested")
+    ap.add_argument("--log-requests", type=Path, default=None, help="Optional JSONL path to log incoming OpenAI request/response diagnostics")
     args = ap.parse_args()
 
     for label, p_arg in [("--sph", args.sph), ("--tokenizer", args.tokenizer)]:
@@ -1491,7 +1607,16 @@ def main() -> None:
         lm_head_cpu=args.lm_head_cpu,
         prefill_chunk=args.prefill_chunk,
     )
-    server = _ReusableThreadingHTTPServer((args.host, args.port), _make_handler(bridge, args.max_tokens, args.include_thinking))
+    server = _ReusableThreadingHTTPServer(
+        (args.host, args.port),
+        _make_handler(
+            bridge,
+            args.max_tokens,
+            args.include_thinking,
+            default_enable_thinking=(not args.no_thinking),
+            log_requests_path=args.log_requests,
+        ),
+    )
     print(
         f"[CUCKOO-SERVER] Listening on http://{args.host}:{args.port} | "
         f"model={args.model_id} | backend={bridge.backend} | kv={bridge.kv_mode} | "
