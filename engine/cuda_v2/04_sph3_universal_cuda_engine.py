@@ -27,6 +27,7 @@ import math
 import os
 import struct
 import sys
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -3281,6 +3282,7 @@ class UniversalSph3CUDAEngine:
         caches: dict[str, Any],
         use_mtp: bool = False,
         seg_len: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
         Outer-segmented prefill across all layers (bit-exact to full-prompt prefill!):
@@ -3311,6 +3313,8 @@ class UniversalSph3CUDAEngine:
         lg_last = None
         h_prev_last: torch.Tensor | None = None
         for seg0 in range(0, Tp, s_len):
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Generation cancelled during prefill.")
             seg1 = min(Tp, seg0 + s_len)
             p_seg = pids[seg0:seg1]
             if use_mtp:
@@ -3351,28 +3355,35 @@ class UniversalSph3CUDAEngine:
         on_token: Callable[[str], None] | None = None,
         use_draft_vocab: bool = True,
         prefill_seg_len: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         """
         Single-stream (B=1) low-VRAM interactive generator for CLI & OpenAI/Ollama HTTP server:
           - 4-bit Spherical TieredKV (`k4v4_s63`, default in low-VRAM mode) or `dense`
           - Optional lossless Zero-Rollback MTP speculative decoding (`KL = 0.0000`)
           - Persistent B=1 cache reuse + outer-segmented prefill (<= 8 MiB `h` even at 64K!)
-          - True incremental UTF-8-safe `on_token(delta)` callback + OpenAI `stop` sequence handling
+          - O(1)-per-step incremental UTF-8-safe `on_token(delta)` callback + OpenAI `stop` + `cancel_event`
         """
         pids = self.tok.encode(prompt_formatted, add_special_tokens=False).ids
         if not pids:
             raise ValueError("Empty prompt after tokenization.")
 
-        kv_m = kv_mode if kv_mode is not None else ("k4v4_s63" if self.low_vram_6gb else "k4v4_s63")
+        temperature = max(0.0, float(temperature))
+        top_p = min(1.0, max(1e-6, float(top_p)))
+        top_k = max(0, int(top_k))
+        presence_penalty = float(presence_penalty)
+
+        kv_m = kv_mode if kv_mode is not None else "k4v4_s63"
         mtp_on = bool((self.mtp is not None) if use_mtp is None else (use_mtp and self.mtp is not None))
         k_draft = max(1, min(4, int(mtp_k))) if mtp_on else 0
         m_verify = k_draft + 1 if mtp_on else 1
 
         rope_cap = int(self.rope_cos.shape[0])
         req_total = int(max_total_len) if max_total_len is not None else max(4096, min(rope_cap, len(pids) + int(max_new_tokens) + 64))
+        req_total = max(256, req_total)
         if len(pids) >= req_total - 8:
             # Keep tail context safely inside allocated KV capacity
-            pids = pids[-(req_total - 64):]
+            pids = pids[-max(1, req_total - 64):]
         eff_max_new = max(1, min(int(max_new_tokens), req_total - len(pids) - 2))
 
         caches = self._ensure_b1_caches(req_total, kv_m, mtp_on)
@@ -3385,7 +3396,7 @@ class UniversalSph3CUDAEngine:
         dv_rev_np = dv["rev_map_np"] if dv is not None else None
 
         rng = np.random.default_rng(int(seed))
-        greedy = (float(temperature) <= 1e-7)
+        greedy = (temperature <= 1e-7)
         use_gdn_tri = (self.device.type == "cuda" and _GDN_MOD is not None and _GDN_MOD.HAS_TRITON and self.DN_HD == 128)
         stop_seqs = [s for s in (stop or []) if isinstance(s, str) and len(s) > 0]
         max_stop_len = max((len(s) for s in stop_seqs), default=0)
@@ -3396,7 +3407,9 @@ class UniversalSph3CUDAEngine:
             return int(ids_arr[min(int(np.searchsorted(np.cumsum(probs_arr), float(rng.random()), side="right")), len(ids_arr) - 1)])
 
         t_pref0 = time.perf_counter()
-        lg0, h_last = self.prefill_prompt_segmented(pids, 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len)
+        lg0, h_last = self.prefill_prompt_segmented(
+            pids, 0, caches, use_mtp=mtp_on, seg_len=prefill_seg_len, cancel_event=cancel_event
+        )
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         prefill_s = time.perf_counter() - t_pref0
@@ -3410,20 +3423,60 @@ class UniversalSph3CUDAEngine:
         think_toks = 1
         hit_eos = (t1 in EOS_IDS)
         hit_stop = False
+        cancelled = False
         stop_trim_text: str | None = None
+
+        # O(1)-per-step incremental UTF-8-safe BPE decoder (zero O(N^2) re-decode on 16K-32K outputs!)
+        need_live_decode = (on_token is not None) or bool(stop_seqs)
+        dec_prefix_toks = 0      # number of leading gen_ids already committed to `dec_committed_str`
+        dec_committed_str = ""   # exact decoded text of `gen_ids[:dec_prefix_toks]`
         emitted_char_len = 0
+
+        def _strip_eos_suffix(s: str) -> str:
+            for eos_s in ("<|im_end|>", "<|endoftext|>"):
+                if s.endswith(eos_s):
+                    return s[:-len(eos_s)]
+            return s
+
+        def _decode_incremental_text(final: bool) -> str:
+            nonlocal dec_prefix_toks, dec_committed_str
+            # Decode only the small uncommitted tail window (typically 1..16 tokens -> O(1)!)
+            tail_ids = gen_ids[dec_prefix_toks:]
+            if not tail_ids:
+                return _strip_eos_suffix(dec_committed_str)
+            # Keep an 8-token overlap anchor if possible so BPE spaces/UTF-8 joins are exact
+            anchor = min(dec_prefix_toks, 8)
+            if anchor > 0:
+                anchor_txt = self.tok.decode(gen_ids[dec_prefix_toks - anchor:dec_prefix_toks], skip_special_tokens=False)
+                window_txt = self.tok.decode(gen_ids[dec_prefix_toks - anchor:], skip_special_tokens=False)
+                tail_txt = window_txt[len(anchor_txt):] if window_txt.startswith(anchor_txt) else self.tok.decode(tail_ids, skip_special_tokens=False)
+            else:
+                tail_txt = self.tok.decode(tail_ids, skip_special_tokens=False)
+            full_now = _strip_eos_suffix(dec_committed_str + tail_txt)
+            # Advance committed prefix once uncommitted tail exceeds 16 tokens and has no trailing \ufffd
+            if (not final) and len(tail_ids) >= 16 and not tail_txt.endswith("\ufffd"):
+                adv = len(tail_ids) - 8
+                new_pref_ids = gen_ids[dec_prefix_toks - anchor:dec_prefix_toks + adv]
+                if anchor > 0:
+                    adv_txt = self.tok.decode(new_pref_ids, skip_special_tokens=False)
+                    if adv_txt.startswith(anchor_txt):
+                        dec_committed_str += adv_txt[len(anchor_txt):]
+                        dec_prefix_toks += adv
+                else:
+                    dec_committed_str += self.tok.decode(gen_ids[:adv], skip_special_tokens=False)
+                    dec_prefix_toks += adv
+            return full_now
 
         def _emit_incremental(final: bool = False) -> bool:
             nonlocal emitted_char_len, hit_stop, stop_trim_text
-            full_txt = self.tok.decode(gen_ids, skip_special_tokens=False)
-            # Strip trailing EOS token strings from visible output
-            for eos_s in ("<|im_end|>", "<|endoftext|>"):
-                if full_txt.endswith(eos_s):
-                    full_txt = full_txt[:-len(eos_s)]
+            if not need_live_decode:
+                return False
+            full_txt = _decode_incremental_text(final=final)
             if stop_seqs:
+                scan_from = max(0, emitted_char_len - max_stop_len)
                 best_pos = -1
                 for sq in stop_seqs:
-                    idx_s = full_txt.find(sq)
+                    idx_s = full_txt.find(sq, scan_from)
                     if idx_s != -1 and (best_pos == -1 or idx_s < best_pos):
                         best_pos = idx_s
                 if best_pos != -1:
@@ -3438,7 +3491,6 @@ class UniversalSph3CUDAEngine:
             if on_token is not None:
                 safe_txt = full_txt
                 if not final:
-                    # Hold back incomplete UTF-8 replacement chars or partial stop-sequence suffixes
                     while safe_txt.endswith("\ufffd"):
                         safe_txt = safe_txt[:-1]
                     if max_stop_len > 1 and len(safe_txt) > emitted_char_len:
@@ -3489,6 +3541,9 @@ class UniversalSph3CUDAEngine:
         ar3_t = torch.arange(3, dtype=torch.long, device=self.device)
 
         while (not hit_eos) and (not hit_stop) and len(gen_ids) < eff_max_new and (pos + m_verify < req_total):
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
             if not mtp_on:
                 tok_t = torch.tensor([cur_tok], dtype=torch.long, device=self.device)
                 pos_t = torch.tensor([pos], dtype=torch.long, device=self.device)
@@ -3653,7 +3708,8 @@ class UniversalSph3CUDAEngine:
             "think_tokens": think_toks,
             "closed_think": bool(closed_think),
             "hit_eos": bool(hit_eos or hit_stop),
-            "stop_reason": "stop" if (hit_eos or hit_stop) else "length",
+            "cancelled": bool(cancelled),
+            "stop_reason": "stop" if (hit_eos or hit_stop or cancelled) else "length",
             "prefill_s": float(prefill_s),
             "decode_s": float(decode_s),
             "decode_tok_s": float(decode_tok_s),

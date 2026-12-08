@@ -35,12 +35,15 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gc
 import importlib.util
 import json
 import os
 import platform
 import queue
 import re
+import select
+import socket
 import sys
 import threading
 import time
@@ -769,10 +772,23 @@ class CuckooRuntimeBridge:
                 if item is None:
                     break
                 kwargs, res_box, done_ev = item
+                cancel_ev = kwargs.get("cancel_event")
+                if cancel_ev is not None and cancel_ev.is_set():
+                    res_box["err"] = InterruptedError("Request cancelled before start.")
+                    done_ev.set()
+                    continue
                 try:
                     res_box["out"] = self._generate_on_gpu(**kwargs)
                 except BaseException as exc:
                     res_box["err"] = exc
+                    # Clean CUDA allocator on OOM / cancellation so subsequent requests stay healthy
+                    gc.collect()
+                    try:
+                        import torch
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                    except Exception:
+                        pass
                 finally:
                     done_ev.set()
 
@@ -813,6 +829,7 @@ class CuckooRuntimeBridge:
         seed: int,
         stop: list[str] | None = None,
         on_token: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         if self.backend == "cuda_v2":
             return self.engine.generate_b1(
@@ -829,6 +846,7 @@ class CuckooRuntimeBridge:
                 seed=seed,
                 stop=stop,
                 on_token=on_token,
+                cancel_event=cancel_event,
             )
         if self.backend == "metal":
             if self.spec is not None:
@@ -915,6 +933,7 @@ class CuckooRuntimeBridge:
         seed: int = 42,
         stop: list[str] | None = None,
         on_token: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[dict[str, Any], threading.Event]:
         res_box: dict[str, Any] = {}
         done_ev = threading.Event()
@@ -929,11 +948,34 @@ class CuckooRuntimeBridge:
                 "seed": seed,
                 "stop": stop,
                 "on_token": on_token,
+                "cancel_event": cancel_event,
             },
             res_box,
             done_ev,
         ))
         return res_box, done_ev
+
+
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+_MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024  # 32 MiB cap (comfortably fits 64K-262K prompts)
+
+
+def _coalesce_num(req: dict[str, Any], opts: dict[str, Any], key: str, default: float) -> float:
+    v = req.get(key)
+    if v is None:
+        v = opts.get(key)
+    return float(default if v is None else v)
+
+
+def _coalesce_int(req: dict[str, Any], opts: dict[str, Any], key: str, default: int) -> int:
+    v = req.get(key)
+    if v is None:
+        v = opts.get(key)
+    return int(default if v is None else v)
 
 
 def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_thinking: bool):
@@ -955,9 +997,31 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
             self.wfile.write(raw)
 
         def _read_json(self) -> dict[str, Any]:
-            n = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(n) if n > 0 else b"{}"
-            return json.loads(body.decode("utf-8"))
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                buf = bytearray()
+                while True:
+                    sz_line = self.rfile.readline()
+                    if not sz_line:
+                        break
+                    chunk_sz = int(sz_line.strip().split(b";", 1)[0], 16)
+                    if chunk_sz == 0:
+                        self.rfile.readline()
+                        break
+                    if len(buf) + chunk_sz > _MAX_REQUEST_BODY_BYTES:
+                        raise ValueError("Request body exceeds 32 MiB limit.")
+                    buf.extend(self.rfile.read(chunk_sz))
+                    self.rfile.readline()
+                body = bytes(buf) if buf else b"{}"
+            else:
+                n = int(self.headers.get("Content-Length", "0") or "0")
+                if n > _MAX_REQUEST_BODY_BYTES:
+                    raise ValueError("Request body exceeds 32 MiB limit.")
+                body = self.rfile.read(n) if n > 0 else b"{}"
+            parsed = json.loads(body.decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON root must be an object.")
+            return parsed
 
         def _write_sse(self, payload: dict[str, Any] | str) -> None:
             if isinstance(payload, str):
@@ -966,6 +1030,18 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
                 chunk = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
             self.wfile.write(chunk)
             self.wfile.flush()
+
+        def _client_disconnected(self) -> bool:
+            """Non-blocking TCP EOF probe so client Stop/cancel aborts GPU work even during prefill."""
+            try:
+                r, _, _ = select.select([self.connection], [], [], 0.0)
+                if r:
+                    peek = self.connection.recv(1, socket.MSG_PEEK)
+                    if peek == b"":
+                        return True
+            except Exception:
+                return True
+            return False
 
         def do_OPTIONS(self) -> None:
             self.send_response(204)
@@ -1040,20 +1116,20 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
 
         def _extract_params(self, req: dict[str, Any]) -> dict[str, Any]:
             opts = req.get("options") if isinstance(req.get("options"), dict) else {}
-            max_tok = int(
-                req.get("max_tokens")
-                or req.get("max_completion_tokens")
-                or opts.get("num_predict")
-                or default_max_tokens
-            )
-            temp = float(req.get("temperature", opts.get("temperature", 0.60)))
-            pp = float(req.get("presence_penalty", opts.get("presence_penalty", 0.75)))
-            top_p = float(req.get("top_p", opts.get("top_p", 0.95)))
-            top_k = int(req.get("top_k", opts.get("top_k", 20)))
-            seed_val = req.get("seed", opts.get("seed", 42))
-            seed = 42 if seed_val is None else int(seed_val)
-            enable_thinking = bool(req.get("enable_thinking", True))
-            stop = _normalize_stop(req.get("stop", opts.get("stop")))
+            raw_max = req.get("max_tokens")
+            if raw_max is None:
+                raw_max = req.get("max_completion_tokens")
+            if raw_max is None:
+                raw_max = opts.get("num_predict")
+            max_tok = int(default_max_tokens if raw_max is None else raw_max)
+            temp = max(0.0, _coalesce_num(req, opts, "temperature", 0.60))
+            pp = _coalesce_num(req, opts, "presence_penalty", 0.75)
+            top_p = min(1.0, max(1e-6, _coalesce_num(req, opts, "top_p", 0.95)))
+            top_k = max(0, _coalesce_int(req, opts, "top_k", 20))
+            seed = _coalesce_int(req, opts, "seed", 42)
+            et_val = req.get("enable_thinking")
+            enable_thinking = True if et_val is None else bool(et_val)
+            stop = _normalize_stop(req.get("stop") if req.get("stop") is not None else opts.get("stop"))
             stream_opts = req.get("stream_options") if isinstance(req.get("stream_options"), dict) else {}
             return {
                 "max_tokens": max(1, max_tok),
@@ -1068,7 +1144,10 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
             }
 
         def _handle_openai_chat(self, req: dict[str, Any]) -> None:
-            messages = req.get("messages") or []
+            messages = req.get("messages")
+            if not isinstance(messages, list) or not messages:
+                self._send_json(400, {"error": {"message": "'messages' must be a non-empty list.", "type": "invalid_request_error"}})
+                return
             tools = req.get("tools") if isinstance(req.get("tools"), list) else None
             tool_choice = req.get("tool_choice")
             tc_mode, _ = _normalize_tool_choice(tool_choice)
@@ -1084,9 +1163,10 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
 
             if req.get("stream"):
                 tok_q: queue.Queue[str | None] = queue.Queue()
+                cancel_ev = threading.Event()
 
                 def _on_tok(delta: str) -> None:
-                    if delta:
+                    if delta and not cancel_ev.is_set():
                         tok_q.put(delta)
 
                 res_box, done_ev = bridge.start_generate_async(
@@ -1099,6 +1179,7 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
                     seed=p["seed"],
                     stop=p["stop"],
                     on_token=_on_tok,
+                    cancel_event=cancel_ev,
                 )
 
                 self.send_response(200)
@@ -1138,6 +1219,9 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
 
                 try:
                     while True:
+                        if self._client_disconnected():
+                            cancel_ev.set()
+                            return
                         try:
                             piece = tok_q.get(timeout=0.05)
                             if piece:
@@ -1215,8 +1299,11 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
                             },
                         })
                     self._write_sse("[DONE]")
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    cancel_ev.set()
+                finally:
+                    if not done_ev.is_set():
+                        cancel_ev.set()
                 return
 
             try:
@@ -1285,16 +1372,20 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
             messages = req.get("messages") or []
             p = self._extract_params(req)
             prompt_fmt = bridge.format_messages(messages, enable_thinking=p["enable_thinking"])
-            out = bridge.generate(
-                prompt_fmt,
-                max_tokens=p["max_tokens"],
-                temperature=p["temperature"],
-                presence_penalty=p["presence_penalty"],
-                top_p=p["top_p"],
-                top_k=p["top_k"],
-                seed=p["seed"],
-                stop=p["stop"],
-            )
+            try:
+                out = bridge.generate(
+                    prompt_fmt,
+                    max_tokens=p["max_tokens"],
+                    temperature=p["temperature"],
+                    presence_penalty=p["presence_penalty"],
+                    top_p=p["top_p"],
+                    top_k=p["top_k"],
+                    seed=p["seed"],
+                    stop=p["stop"],
+                )
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+                return
             reasoning, answer = _split_think(out["text"])
             visible = f"<think>\n{reasoning}\n</think>\n\n{answer}" if (include_thinking and reasoning) else answer
             payload = {
@@ -1321,16 +1412,20 @@ def _make_handler(bridge: CuckooRuntimeBridge, default_max_tokens: int, include_
             prompt = str(req.get("prompt", ""))
             p = self._extract_params(req)
             prompt_fmt = bridge.format_prompt(prompt, enable_thinking=p["enable_thinking"])
-            out = bridge.generate(
-                prompt_fmt,
-                max_tokens=p["max_tokens"],
-                temperature=p["temperature"],
-                presence_penalty=p["presence_penalty"],
-                top_p=p["top_p"],
-                top_k=p["top_k"],
-                seed=p["seed"],
-                stop=p["stop"],
-            )
+            try:
+                out = bridge.generate(
+                    prompt_fmt,
+                    max_tokens=p["max_tokens"],
+                    temperature=p["temperature"],
+                    presence_penalty=p["presence_penalty"],
+                    top_p=p["top_p"],
+                    top_k=p["top_k"],
+                    seed=p["seed"],
+                    stop=p["stop"],
+                )
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+                return
             reasoning, answer = _split_think(out["text"])
             visible = f"<think>\n{reasoning}\n</think>\n\n{answer}" if (include_thinking and reasoning) else answer
             payload = {
@@ -1376,6 +1471,12 @@ def main() -> None:
     ap.add_argument("--include-thinking", action="store_true", help="Include <think> block inside assistant content")
     args = ap.parse_args()
 
+    for label, p_arg in [("--sph", args.sph), ("--tokenizer", args.tokenizer)]:
+        if not p_arg.is_file():
+            ap.error(f"{label} file not found: {p_arg}")
+    if args.mtp_sph is not None and not args.mtp_sph.is_file():
+        ap.error(f"--mtp-sph file not found: {args.mtp_sph}")
+
     low_vram_arg = True if args.low_vram_6gb else None
     bridge = CuckooRuntimeBridge(
         sph_path=args.sph,
@@ -1390,7 +1491,7 @@ def main() -> None:
         lm_head_cpu=args.lm_head_cpu,
         prefill_chunk=args.prefill_chunk,
     )
-    server = ThreadingHTTPServer((args.host, args.port), _make_handler(bridge, args.max_tokens, args.include_thinking))
+    server = _ReusableThreadingHTTPServer((args.host, args.port), _make_handler(bridge, args.max_tokens, args.include_thinking))
     print(
         f"[CUCKOO-SERVER] Listening on http://{args.host}:{args.port} | "
         f"model={args.model_id} | backend={bridge.backend} | kv={bridge.kv_mode} | "
