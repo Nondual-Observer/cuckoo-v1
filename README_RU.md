@@ -91,23 +91,40 @@ python3 engine/cuckoo_mtp_speculative.py \
   --tokenizer /path/to/tokenizer.json \
   --prompt "Докажи шаг за шагом, что простых чисел бесконечно много."
 
-# 5. Локальный OpenAI-совместимый API-сервер (Open WebUI, Continue)
+# 5. Локальный OpenAI-совместимый API-сервер (Bionic, Open WebUI, Continue, клиенты LM Studio)
+#    Поддерживает режим `--low-vram-6gb` (4-битный Spherical TieredKV + Triton W4A16 + опциональный MTP)
 python3 engine/cuckoo_server.py \
   --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
+  --mtp-sph /path/to/Qwen35_9B_v31_MTP_S63_FP16.sph \
   --tokenizer /path/to/tokenizer.json \
-  --port 11434
+  --low-vram-6gb --max-context 32768 --port 8000
 ```
+
+### Видеокарты с 6 ГБ / 8 ГБ VRAM и агентские фреймворки (Bionic / OpenAI API)
+
+Движок `engine/cuda_v2/` работает напрямую с существующими `.sph` файлами на Hugging Face (без перепаковки весов) и укладывается в жёсткий потолок `<= 5.0 GiB` видеопамяти благодаря 4-битному Spherical TieredKV (`k4v4_s63`), хранению таблицы эмбеддингов в ОЗУ, сегментированному префиллу (`chunk=256`), слитым Tensor-Core Triton-ядрам (`SM >= 80`) и опциональному 123 МБ модулю MTP. Все значения ниже аппаратно подтверждены на `NVIDIA L4 (sm_89)` с жёстким лимитом `torch.cuda.set_per_process_memory_fraction = 5.00 GiB` ([сертификат](specs/BENCH_CUDA_V2_6GB_VRAM_L4.json)):
+
+| Профиль (`--low-vram-6gb`, `k4v4_s63`) | `lm_head` | Промпт / Контекст | Пик VRAM (`alloc / reserved`) | Скорость L4 (`tok/s`) | Игла / Закрытие |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `4K` без MTP | GPU | `37 / 4K` | `4.11 / 4.22 GiB` | `18.3 tok/s` | `</think>` закрыт |
+| `4K` + MTP (`K=1`, accept 88.9%) | GPU | `37 / 4K` | `4.23 / 4.34 GiB` | **`30.8 tok/s`** | `</think>` закрыт |
+| `32K` + MTP (`K=1`, accept 83.4%) | GPU | `26 929 / 32K` | **`4.71 / 4.80 GiB`** | **`25.6 tok/s`** | **PASS** (`32K` игла) |
+| `4K` + MTP (`K=3`, ультра-безопасный WDDM) | pinned CPU | `37 / 4K` | **`3.76 / 3.80 GiB`** | `19.4 tok/s` | `</think>` закрыт |
+| `64K` + MTP (`K=1`, accept 85.7%) | pinned CPU | `57 978 / 64K` | **`4.52 / 4.64 GiB`** | `14.2 tok/s` | **PASS** (`64K` игла) |
+
+- **Подключение Bionic, Open WebUI, Continue или любого OpenAI-клиента:** укажите Base URL `http://127.0.0.1:8000/v1`, модель `cuckoo-v1`, API key `local` (любая непустая строка). Проверены `/v1/models` и `/v1/chat/completions` (`stream=false` и живой потоковый SSE `stream=true` с разделением `reasoning_content`, поддержкой `stream_options.include_usage` и полным OpenAI `tools` / `tool_calls` / `tool_choice` по официальному XML-шаблону Qwen3.5 с типизацией аргументов по JSON Schema).
+- **Linux / WSL2 против чистого Windows:** слитые Triton-ядра (`04b/04c/04d/04e`) нативно работают под Linux и **Windows WSL2 (Ubuntu)**. На чистом Windows без Triton `cuckoo_server.py` автоматически выводит подсказку и безопасно работает в PyTorch fallback-режиме (`--lm-head-cpu auto` выносит `lm_head` в pinned RAM, оставляя запас под Windows WDDM). Для максимальной скорости на 6 ГБ картах под Windows (например, RTX 3050 6 GB Low Profile) рекомендуем запускать в WSL2 с Triton (`--draft-steps 1` при `lm_head` на GPU или `--lm-head-cpu on --draft-steps 3` для ультра-низкого расхода `3.8-4.6 GiB` VRAM).
 
 ## Содержимое репозитория
 
 - **article/**: Статья 1 ([на русском](article/ARTICLE_RU.md) и [на английском](article/ARTICLE_EN.md)) с графиками, разбором тестов и ограничениями. Статьи 2 и 3 (математика сжатия и анализ весов) выйдут отдельно.
 - **cards/**: 12 графиков бенчмарков и спецификаций (RU и EN).
 - **docs/**: техническая спецификация чтения бинарного файла ([SPH_V3_READER_SPEC.md](docs/SPH_V3_READER_SPEC.md)).
-- **engine/**: автономный движок запуска на Apple Metal и NVIDIA CUDA, модуль MTP и локальный OpenAI-совместимый API-сервер.
+- **engine/**: автономный движок для Apple Metal (`cuckoo_engine.py`, `cuckoo_mtp_speculative.py`), 6 ГБ+ движок NVIDIA CUDA/Triton с 4-битным Spherical TieredKV (`engine/cuda_v2/`) и локальный OpenAI/Ollama-совместимый API-сервер с живым SSE-стримингом (`cuckoo_server.py`).
 - **notebooks/**: ноутбук для запуска и проверки в 1 клик на бесплатной Google Colab T4 ([Cuckoo_v1_Colab_T4.ipynb](notebooks/Cuckoo_v1_Colab_T4.ipynb)).
 - **datasets/**: входные выборки и лицензии ([DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md)).
 - **traces/**: полные сырые трассы ответов Cuckoo v1 и локальных эталонов.
-- **specs/**: протоколы замеров скорости и MTP на Apple M1 Max.
+- **specs/**: протоколы замеров скорости/MTP на Apple M1 Max и аппаратно-лимитированный (`5.0 GiB`) сертификат проверки на NVIDIA L4 ([BENCH_CUDA_V2_6GB_VRAM_L4.json](specs/BENCH_CUDA_V2_6GB_VRAM_L4.json)).
 - **verification/**: реестр SHA-256, сертификат метрик и скрипт автономной проверки.
 
 ## Поддержка исследования

@@ -91,23 +91,40 @@ python3 engine/cuckoo_mtp_speculative.py \
   --tokenizer /path/to/tokenizer.json \
   --prompt "Prove that there are infinitely many prime numbers."
 
-# 5. Local OpenAI-compatible API server (Open WebUI, Continue)
+# 5. Local OpenAI-compatible API server (Bionic, Open WebUI, Continue, LM Studio clients)
+#    Includes `--low-vram-6gb` mode (4-bit Spherical TieredKV + fused Triton W4A16 + optional MTP)
 python3 engine/cuckoo_server.py \
   --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
+  --mtp-sph /path/to/Qwen35_9B_v31_MTP_S63_FP16.sph \
   --tokenizer /path/to/tokenizer.json \
-  --port 11434
+  --low-vram-6gb --max-context 32768 --port 8000
 ```
+
+### 6 GB / 8 GB VRAM GPUs & Agent Frameworks (Bionic / OpenAI API)
+
+The `engine/cuda_v2/` runtime runs the exact same existing Hugging Face `.sph` weights (no repackaging) under a strict `<= 5.0 GiB` VRAM ceiling via 4-bit Spherical TieredKV (`k4v4_s63`), CPU-resident embeddings, segmented `chunk=256` prefill, fused Triton W4A16 Tensor-Core kernels (`SM >= 80`), and optional 123 MB MTP speculative decoding. All numbers below were hardware-verified on `NVIDIA L4 (sm_89)` with `torch.cuda.set_per_process_memory_fraction` capped to `5.00 GiB` ([certificate](specs/BENCH_CUDA_V2_6GB_VRAM_L4.json)):
+
+| Profile (`--low-vram-6gb`, `k4v4_s63`) | `lm_head` | Prompt / Context | Peak VRAM (`alloc / reserved`) | L4 Decode (`tok/s`) | Needle / Closure |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `4K` plain (no MTP) | GPU | `37 / 4K` | `4.11 / 4.22 GiB` | `18.3 tok/s` | `</think>` closed |
+| `4K` + MTP (`K=1`, 88.9% accept) | GPU | `37 / 4K` | `4.23 / 4.34 GiB` | **`30.8 tok/s`** | `</think>` closed |
+| `32K` + MTP (`K=1`, 83.4% accept) | GPU | `26,929 / 32K` | **`4.71 / 4.80 GiB`** | **`25.6 tok/s`** | **PASS** (`32K` needle) |
+| `4K` + MTP (`K=3`, ultra-safe WDDM) | pinned CPU | `37 / 4K` | **`3.76 / 3.80 GiB`** | `19.4 tok/s` | `</think>` closed |
+| `64K` + MTP (`K=1`, 85.7% accept) | pinned CPU | `57,978 / 64K` | **`4.52 / 4.64 GiB`** | `14.2 tok/s` | **PASS** (`64K` needle) |
+
+- **Connecting Bionic, Open WebUI, Continue, or any OpenAI SDK client:** point the client to Base URL `http://127.0.0.1:8000/v1`, model `cuckoo-v1`, API key `local` (any non-empty string). Both `/v1/models` and `/v1/chat/completions` (`stream=false` and live token-by-token SSE `stream=true` with `reasoning_content` separation, `stream_options.include_usage`, and full OpenAI `tools` / `tool_calls` / `tool_choice` using the official Qwen3.5 XML template with JSON Schema argument typing) are verified.
+- **Linux / WSL2 vs. native Windows:** Triton fused kernels (`04b/04c/04d/04e`) run natively on Linux and **Windows WSL2 (Ubuntu)**. On native Windows without Triton, `cuckoo_server.py` automatically prints a startup tip and runs safely in PyTorch fallback mode (`--lm-head-cpu auto` moves `lm_head` to pinned CPU RAM to leave headroom for Windows WDDM). For best speed on 6 GB Windows GPUs (e.g. RTX 3050 6 GB Low Profile), run inside WSL2 with Triton (`--draft-steps 1` with GPU `lm_head`, or `--lm-head-cpu on --draft-steps 3` for ultra-low `3.8-4.6 GiB` VRAM).
 
 ## Repository Contents
 
 - **article/**: Paper 1 ([English](article/ARTICLE_EN.md) and [Russian](article/ARTICLE_RU.md)) with charts, audit details, and limitations. Papers 2 and 3 (quantization math and weight-space analysis) will be published separately.
 - **cards/**: 12 benchmark and specification charts (EN and RU).
 - **docs/**: binary file reader specification ([SPH_V3_READER_SPEC.md](docs/SPH_V3_READER_SPEC.md)).
-- **engine/**: standalone runtime for Apple Metal and NVIDIA CUDA, MTP accelerator, and local OpenAI-compatible API server.
+- **engine/**: standalone runtime for Apple Metal (`cuckoo_engine.py`, `cuckoo_mtp_speculative.py`), low-VRAM 6 GB+ NVIDIA CUDA/Triton runtime with 4-bit Spherical TieredKV (`engine/cuda_v2/`), and local OpenAI/Ollama-compatible live SSE API server (`cuckoo_server.py`).
 - **notebooks/**: one-click Google Colab T4 interactive demo and verification notebook ([Cuckoo_v1_Colab_T4.ipynb](notebooks/Cuckoo_v1_Colab_T4.ipynb)).
 - **datasets/**: benchmark prompts and licenses ([DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md)).
 - **traces/**: complete raw JSONL outputs for Cuckoo v1 and local baselines.
-- **specs/**: Apple M1 Max decode speed and MTP logs.
+- **specs/**: Apple M1 Max decode speed/MTP logs and hardware-capped `5.0 GiB` NVIDIA L4 verification certificate ([BENCH_CUDA_V2_6GB_VRAM_L4.json](specs/BENCH_CUDA_V2_6GB_VRAM_L4.json)).
 - **verification/**: SHA-256 manifest, metrics certificate, and offline verifier.
 
 ## Supporting the Research
