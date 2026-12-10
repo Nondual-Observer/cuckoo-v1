@@ -987,8 +987,39 @@ def _coalesce_int(req: dict[str, Any], opts: dict[str, Any], key: str, default: 
     return int(default if v is None else v)
 
 
+def _apply_response_format_messages(messages: list[dict[str, Any]], rf: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Inject concise JSON output rules when OpenAI response_format is json_object/json_schema."""
+    if not isinstance(rf, dict) or rf.get("type") not in ("json_object", "json_schema"):
+        return messages
+    hint = "\n\nRespond ONLY with valid JSON (no markdown code fences, no extra prose)."
+    if rf.get("type") == "json_schema":
+        js = rf.get("json_schema") if isinstance(rf.get("json_schema"), dict) else {}
+        schema = js.get("schema") if isinstance(js.get("schema"), dict) else None
+        if schema is not None:
+            schema_txt = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+            if len(schema_txt) <= 4096:
+                hint = f"{hint}\nJSON Schema: {schema_txt}"
+    out = [dict(m) if isinstance(m, dict) else m for m in messages]
+    if out and isinstance(out[0], dict) and out[0].get("role") in ("system", "developer"):
+        sys_txt = _extract_message_text(out[0].get("content", ""))
+        if "Respond ONLY with valid JSON" not in sys_txt:
+            out[0]["content"] = (sys_txt + hint).strip()
+    else:
+        out.insert(0, {"role": "system", "content": hint.strip()})
+    return out
+
+
+def _strip_json_markdown_fence(text: str) -> str:
+    s = text.strip()
+    if s.startswith("```"):
+        lines = s.splitlines()
+        if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+            return "\n".join(lines[1:-1]).strip()
+    return text
+
+
 def _is_utility_short_title_request(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> bool:
-    """Detect background session-title generation requests (e.g. Goose `session_name.md`) that stall GPU if thinking stays on."""
+    """Detect background session-title generation requests (e.g. Goose or Dictator) that stall GPU if run on the model."""
     if tools:
         return False
     if not messages or not isinstance(messages[0], dict):
@@ -1000,7 +1031,28 @@ def _is_utility_short_title_request(messages: list[dict[str, Any]], tools: list[
         sys_txt.startswith("generate a short title")
         or sys_txt.startswith("generate a concise, 3-5 word title")
         or sys_txt.startswith("create a concise title")
+        or sys_txt.startswith("you name chats in a telegram assistant's chat list")
     )
+
+
+def _fast_sidebar_title_from_messages(messages: list[dict[str, Any]]) -> str:
+    """Derive a clean 3-4 word sidebar title in <1 ms so background title calls never stall the GPU."""
+    raw = _extract_message_text(messages[-1].get("content", "")) if messages and isinstance(messages[-1], dict) else ""
+    body = raw
+    for sep in ("---END HINTS---", "Messages:", "Conversation:", "User's first message:"):
+        if sep in body:
+            body = body.split(sep, 1)[-1]
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("<")]
+    text = lines[-1] if lines else "Chat Session"
+    for prefix in ("user:", "assistant:", "system:"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):].strip()
+    words = re.findall(r"[0-9A-Za-zА-Яа-яЁё_-]+", text)
+    if not words:
+        return "Chat Session"
+    picked = words[:4]
+    title = " ".join(picked)
+    return title[0].upper() + title[1:] if title else "Chat Session"
 
 
 def _make_handler(
@@ -1008,6 +1060,7 @@ def _make_handler(
     default_max_tokens: int,
     include_thinking: bool,
     default_enable_thinking: bool = True,
+    fast_title: bool = True,
     log_requests_path: Path | None = None,
 ):
     _log_lock = threading.Lock()
@@ -1117,7 +1170,19 @@ def _make_handler(
                         "object": "model",
                         "created": now,
                         "owned_by": "Nondual-Observer",
+                        "context_length": int(bridge.max_context),
+                        "max_model_len": int(bridge.max_context),
+                        "max_context_length": int(bridge.max_context),
                     }],
+                })
+                return
+            if path == "/props":
+                self._send_json(200, {
+                    "default_generation_settings": {
+                        "n_ctx": int(bridge.max_context),
+                    },
+                    "total_slots": 1,
+                    "model_alias": bridge.model_id,
                 })
                 return
             if path == "/api/tags":
@@ -1170,21 +1235,27 @@ def _make_handler(
             top_p = min(1.0, max(1e-6, _coalesce_num(req, opts, "top_p", 0.95)))
             top_k = max(0, _coalesce_int(req, opts, "top_k", 20))
             seed = _coalesce_int(req, opts, "seed", 42)
+            msgs_raw = req.get("messages") if isinstance(req.get("messages"), list) else []
+            tools_raw = req.get("tools") if isinstance(req.get("tools"), list) else None
+            is_util_req = _is_utility_short_title_request(msgs_raw, tools_raw)
+            rf_raw = req.get("response_format")
+            rf_obj = rf_raw if isinstance(rf_raw, dict) and rf_raw.get("type") in ("json_object", "json_schema") else None
             et_val = req.get("enable_thinking")
             if et_val is not None:
                 enable_thinking = bool(et_val)
             else:
                 re_val = str(req.get("reasoning_effort", "")).strip().lower()
-                if re_val in ("none", "off", "disabled", "false", "0"):
+                if rf_obj is not None:
+                    # Structured JSON extraction/memory jobs stall if wrapped in multi-thousand-token <think> traces
+                    enable_thinking = False
+                elif re_val in ("none", "off", "disabled", "false", "0"):
                     enable_thinking = False
                 elif re_val in ("low", "medium", "high", "xhigh"):
                     enable_thinking = True
                 else:
                     enable_thinking = bool(default_enable_thinking)
                 # Prevent background title-generation calls from spending 2K thinking tokens ahead of user turns
-                msgs_raw = req.get("messages") if isinstance(req.get("messages"), list) else []
-                tools_raw = req.get("tools") if isinstance(req.get("tools"), list) else None
-                if _is_utility_short_title_request(msgs_raw, tools_raw):
+                if is_util_req:
                     enable_thinking = False
                     if raw_max is None:
                         max_tok = min(max_tok, 64)
@@ -1198,6 +1269,8 @@ def _make_handler(
                 "top_k": top_k,
                 "seed": seed,
                 "enable_thinking": enable_thinking,
+                "is_utility": is_util_req,
+                "response_format": rf_obj,
                 "stop": stop,
                 "include_usage": bool(stream_opts.get("include_usage", False)),
             }
@@ -1212,8 +1285,9 @@ def _make_handler(
             tc_mode, _ = _normalize_tool_choice(tool_choice)
             parse_tools = bool(tools and tc_mode != "none")
             p = self._extract_params(req)
+            fmt_messages = _apply_response_format_messages(messages, p.get("response_format"))
             prompt_fmt = bridge.format_messages(
-                messages, enable_thinking=p["enable_thinking"], tools=tools, tool_choice=tool_choice
+                fmt_messages, enable_thinking=p["enable_thinking"], tools=tools, tool_choice=tool_choice
             )
             prompt_tokens = len(bridge.engine.tok.encode(prompt_fmt, add_special_tokens=False).ids)
             cid = f"chatcmpl-{uuid.uuid4().hex[:16]}"
@@ -1238,9 +1312,43 @@ def _make_handler(
                     "tool_names": [((t.get("function") or {}).get("name") or t.get("name")) for t in (tools or []) if isinstance(t, dict)],
                     "n_messages": len(messages),
                     "roles": [m.get("role") for m in messages if isinstance(m, dict)],
+                    "is_utility": bool(p.get("is_utility", False)),
                     "prompt_tokens": prompt_tokens,
                     "first_sys_preview": _extract_message_text(messages[0].get("content", ""))[:120] if messages and isinstance(messages[0], dict) else "",
                 })
+
+            if fast_title and p.get("is_utility"):
+                quick_title = _fast_sidebar_title_from_messages(messages)
+                if req.get("stream"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self._write_sse({
+                        "id": cid, "object": "chat.completion.chunk", "created": created, "model": model_name,
+                        "choices": [{"index": 0, "delta": {"role": "assistant", "content": quick_title}, "finish_reason": None}],
+                    })
+                    self._write_sse({
+                        "id": cid, "object": "chat.completion.chunk", "created": created, "model": model_name,
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                    })
+                    if p["include_usage"]:
+                        self._write_sse({
+                            "id": cid, "object": "chat.completion.chunk", "created": created, "model": model_name,
+                            "choices": [], "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 4, "total_tokens": prompt_tokens + 4},
+                        })
+                    self._write_sse("[DONE]")
+                    return
+                self._send_json(200, {
+                    "id": cid, "object": "chat.completion", "created": created, "model": model_name,
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": quick_title}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 4, "total_tokens": prompt_tokens + 4},
+                    "cuckoo_stats": {"fast_title": True},
+                })
+                return
 
             if req.get("stream"):
                 tok_q: queue.Queue[str | None] = queue.Queue()
@@ -1404,25 +1512,34 @@ def _make_handler(
                         cancel_ev.set()
                 return
 
-            try:
-                out = bridge.generate(
-                    prompt_fmt,
-                    max_tokens=p["max_tokens"],
-                    temperature=p["temperature"],
-                    presence_penalty=p["presence_penalty"],
-                    top_p=p["top_p"],
-                    top_k=p["top_k"],
-                    seed=p["seed"],
-                    stop=p["stop"],
-                )
-            except Exception as exc:
-                self._send_json(500, {"error": {"message": str(exc), "type": "server_error"}})
+            cancel_ev = threading.Event()
+            res_box, done_ev = bridge.start_generate_async(
+                prompt_fmt,
+                max_tokens=p["max_tokens"],
+                temperature=p["temperature"],
+                presence_penalty=p["presence_penalty"],
+                top_p=p["top_p"],
+                top_k=p["top_k"],
+                seed=p["seed"],
+                stop=p["stop"],
+                cancel_event=cancel_ev,
+            )
+            while not done_ev.wait(timeout=0.05):
+                if self._client_disconnected():
+                    cancel_ev.set()
+                    done_ev.wait(timeout=1.0)
+                    return
+            if "err" in res_box:
+                self._send_json(500, {"error": {"message": str(res_box["err"]), "type": "server_error"}})
                 return
+            out = res_box["out"]
 
             reasoning, answer = _split_think(out["text"])
             parsed_calls: list[dict[str, Any]] = []
             if parse_tools:
                 answer, parsed_calls = parse_tool_calls(answer, tools=tools, tool_choice=tool_choice)
+            elif p.get("response_format") is not None:
+                answer = _strip_json_markdown_fence(answer)
 
             if parsed_calls:
                 visible: str | None = (
@@ -1584,6 +1701,7 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--include-thinking", action="store_true", help="Include <think> block inside assistant content")
     ap.add_argument("--no-thinking", action="store_true", help="Default to direct answers without <think> blocks unless requested")
+    ap.add_argument("--no-fast-title", action="store_true", help="Run background sidebar/chat title calls on the GPU instead of instant <1ms extraction")
     ap.add_argument("--log-requests", type=Path, default=None, help="Optional JSONL path to log incoming OpenAI request/response diagnostics")
     args = ap.parse_args()
 
@@ -1614,6 +1732,7 @@ def main() -> None:
             args.max_tokens,
             args.include_thinking,
             default_enable_thinking=(not args.no_thinking),
+            fast_title=(not args.no_fast_title),
             log_requests_path=args.log_requests,
         ),
     )

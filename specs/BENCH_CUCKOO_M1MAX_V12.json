@@ -1,0 +1,18 @@
+{
+  "platform": "Apple Silicon M1 Max 32 GiB (Metal / MLX)",
+  "sph": "Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph",
+  "mtp_sph": "Qwen35_9B_v31_MTP_S63_FP16.sph",
+  "load_s": 4.04,
+  "rss_no_mtp_gib": 4.159,
+  "rss_with_mtp_gib": 2.918,
+  "mlx_active_gib": 4.575,
+  "mlx_peak_gib": 5.58,
+  "b1_t0_std_tok_s_mean": 41.03,
+  "b1_t0_mtp_k1_tok_s_mean": 63.0,
+  "b1_t0_bit_exact_all": false,
+  "b1_op_std_tok_s_mean": 41.04,
+  "b1_op_mtp_k1_tok_s_mean": 61.0,
+  "b1_op_mtp_accept_rate_mean": 0.9146,
+  "b4_agg_decode_tok_s": 363.91,
+  "b6_agg_decode_tok_s": 570.18
+}

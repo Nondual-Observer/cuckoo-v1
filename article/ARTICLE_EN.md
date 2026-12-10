@@ -13,7 +13,7 @@
 
 Compressing a hybrid reasoning model such as Qwen3.5-9B to 4 bits destabilizes the transition out of internal reasoning. Rounding noise triggers repetitive self-checking until the token cap cuts the trace off, while even the 16-bit original forces users to switch between a harsh repetition penalty for math and zero penalty for code.
 
-Cuckoo v1 repairs reasoning closure directly inside a 4.45 GB (27% of 16-bit) weight file without calibration texts, retraining, or banned-word filters. Normalization layers and recurrent memory gates stay in FP32, an optional 123 MB Multi-Token Prediction (MTP) module is preserved, and 114 exact norm-preserving rotations are applied inside layers 28 to 31 while layers 0 to 27 remain unchanged. Across five public benchmarks in one unified decoding mode, Cuckoo v1 outperforms the 4-bit baseline, matches or exceeds 16-bit at 8K and 32K, reaches 59 tok/s on Apple M1 Max (3.6x over 16-bit), and passes all 260K context checks in 13 GB VRAM. Open weights, engine code, and raw traces are published at [Nondual-Observer/cuckoo-v1](https://github.com/Nondual-Observer/cuckoo-v1) and [Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo).
+Cuckoo v1 repairs reasoning closure directly inside a 4.45 GB (27% of 16-bit) weight file without calibration texts, retraining, or banned-word filters. Normalization layers and recurrent memory gates stay in FP32, an optional 123 MB Multi-Token Prediction (MTP) module is preserved, and 114 exact norm-preserving rotations are applied inside layers 28 to 31 while layers 0 to 27 remain unchanged. Across five public benchmarks in one unified decoding mode, Cuckoo v1 outperforms the 4-bit baseline, matches or exceeds 16-bit at 8K and 32K (89.4% vs. 87.7% across 530 unified 32K tasks), reaches 41 tok/s plain and 61 tok/s with MTP on Apple M1 Max (3.8x over 16-bit), and passes all 260K context checks in 13 GB VRAM (plus <= 5.0 GiB CUDA v2 low-VRAM execution). Open weights, engine code, and raw traces are stored locally for [Nondual-Observer/cuckoo-v1](https://github.com/Nondual-Observer/cuckoo-v1) and [Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo).
 
 ---
 
@@ -67,9 +67,9 @@ Single-stream decode speeds and memory footprints were measured on Apple Silicon
 | :--- | :---: | :---: | :---: | :---: |
 | Disk size | 17 GB | 5.2 to 6.6 GB | 4.45 GB (27%) | 4.57 GB (+123 MB) |
 | Memory footprint (RAM) | 17 GB | 5.2 GB | 4.6 GB | 4.75 GB |
-| Decode speed | 16 tok/s (1x) | 43 tok/s (2.6x) | 46 tok/s (2.8x) | **59 tok/s (3.6x)** |
+| Decode speed | 16 tok/s (1x) | 43 tok/s (2.6x) | 41 tok/s (2.5x) | **61 tok/s (3.8x)** |
 
-Zero-unpack Metal kernels lift single-stream speed from 16 to 46 tok/s (ahead of 4-bit at 43 tok/s), and enabling the MTP module adds a further 28% gain to 59 tok/s (38% faster than 4-bit) for 150 MB of extra RAM.
+Zero-unpack Metal kernels run single-stream decode at 41 tok/s (4.58 GB MLX active), and enabling the MTP module lifts speed by 49% (`91.5%` draft acceptance rate) to 61 tok/s (63 tok/s greedy, 43% faster than standard 4-bit) while multi-stream Metal batching reaches 364 tok/s at batch 4 and 570 tok/s at batch 6. Under `--low-vram-6gb` (`engine/cuda_v2/`), the exact same `.sph` weights fit within a hardware-capped `5.0 GiB` VRAM envelope on NVIDIA L4 (`4.34 GiB` reserved at 4K / `30.8 tok/s`; `4.80 GiB` at 32K / `25.6 tok/s`).
 
 ### 3.1. Context Cache up to 260K
 
@@ -85,57 +85,59 @@ On a single NVIDIA Tesla T4 (16 GB VRAM; [260K trace log](../traces/CUCKOO_V1_LO
 
 ---
 
-## 4. 8K Evaluation
+## 4. 8K Code Evaluation
 
-All 448 paired problems in this block share an 8,192-token generation cap with external tools disabled. Hereafter, the 4-bit baseline refers to standard blockwise 4-bit quantization with group size 64. Both baselines run in their official Qwen3.5-9B profiles (zero presence penalty on code; temperature 1 and presence penalty 1.5 on math and science), while Cuckoo v1 uses its single unified profile throughout. Unclosed `<think>` traces are scored strictly as 0 (only final stated answers after `</think>` receive credit). On every benchmark chart in Sections 4 and 5, the three bars show: (1) **Tokens**, clean average length of completed answers only (without mixing in tokens burned on cutoffs); (2) **Accuracy**, strict final-answer pass rate; and (3) **Cutoffs**, stacked into three mutually exclusive layers separated by white hairlines: solid bottom = **Healthy cut** (productive reasoning hitting the token cap), translucent middle = **Stall · no answer** (loop or generation breakdown before finding an answer), and hollow top frame = **Stall · has answer** (the correct answer or passing code already appears inside `<think>`, yet the model fails to close `</think>`).
+The MultiPL-E suite (48 paired tasks across Python, JavaScript, C++17, and Rust) uses an 8,192-token generation cap with external tools disabled. Hereafter, the 4-bit baseline refers to standard blockwise 4-bit quantization with group size 64. Both baselines run in their official Qwen3.5-9B profiles (zero presence penalty on code; temperature 1 and presence penalty 1.5 on math, science, and instructions), while Cuckoo v1 uses its single unified profile throughout. Unclosed `<think>` traces are scored strictly as 0 (only final stated answers after `</think>` receive credit). On every benchmark chart in Sections 4 and 5, the three bars show: (1) **Tokens**, clean average length of completed answers only (without mixing in tokens burned on cutoffs); (2) **Accuracy**, strict final-answer pass rate; and (3) **Cutoffs**, stacked into three mutually exclusive layers separated by white hairlines: solid bottom = **Healthy cut** (productive reasoning hitting the token cap), translucent middle = **Stall · no answer** (loop or generation breakdown before finding an answer), and hollow top frame = **Stall · has answer** (the correct answer or passing code already appears inside `<think>`, yet the model fails to close `</think>`).
 
 ![MultiPL-E Code 8K (EN)](../cards/card_cuckoo_v1_b01_code48_8k_en.png)
 
 *Figure 2. Code exposes 4-bit closure collapse first: under the zero-penalty code profile, the 4-bit baseline loses 29% to cutoffs (including 10.4% where working code already sits inside `<think>`), whereas Cuckoo v1 closes all 48 tasks cleanly (0% across all three cutoff layers) in 3.5x fewer completed tokens and edges past 16-bit.*
 
-Compiled tasks across Python, JavaScript, C++17, and Rust test weight-level anti-stall protection without sampler assistance. Under the zero-penalty code profile, 16-bit loses 6.3% to stalls (2.1% without answer, 4.2% with passing code already written inside `<think>`), while the 4-bit baseline loses 29.2% (12.5% healthy cuts, 6.2% stalls without answer, and 10.4% stalls with passing code) and inflates completed answers to 2.5k tokens. Because closure repair in Cuckoo v1 sits in layers 28 to 31, all 48 programs finish cleanly (38 pass live compilers) in 0.7k completed tokens with intact syntax and zero cutoffs.
-
-![GSM8K-200 8K (EN)](../cards/card_cuckoo_v1_b02_gsm8k200_8k_en.png)
-
-*Figure 3. Cutting circular verification after finding the answer turns directly into higher accuracy: on GSM8K-200, most 16-bit cutoffs (6.0% of 7.5%) are ready-answer stalls, which Cuckoo v1 cuts in half while trimming completed length from 2.4k to 1.9k.*
-
-On GSM8K-200, matched item-for-item against public 16-bit traces on Hugging Face, the 3-way breakdown reveals why both 8K baselines lose points: 16-bit loses 6.0% (12 of 200) and 4-bit loses 5.0% (10 of 200) to **Stall · has answer** (the exact right number is already stated inside `<think>`, yet re-checking consumes the 8K cap before `</think>` closes). Trimming redundant re-checking cuts ready-answer stalls in half to 3.0% (6 of 200, with 2.0% healthy cuts and 0% stalls without answer), trims completed-answer length from 2.4k (16-bit) and 2.9k (4-bit) down to 1.9k, and lifts accuracy to 93.5%, surpassing both 8K baselines and even 16-bit given a 32K ceiling (92.5%).
-
-![ARC-Challenge-200 8K (EN)](../cards/card_cuckoo_v1_b03_arc200_8k_en.png)
-
-*Figure 4. Control against premature closure: on short science questions, Cuckoo v1 restores accuracy after the 4-bit drop and halves completed-answer length relative to 4-bit without rushing into careless errors.*
-
-ARC-Challenge-200 checks whether closure edits cut short reasoning too early. While the 4-bit baseline slips to 94% with 4.5% cutoffs (3.5% healthy, 1.0% ready-answer stalls) and 1.8k completed tokens, Cuckoo v1 restores 96.5% (within two items of 16-bit out of 200) at 0.9k completed tokens with a single cutoff (0.5%) and zero stalls without answer.
-
-Pooled across all 448 paired 8K tasks, Cuckoo v1 reaches 93% accuracy vs. 92% for 16-bit and 88% for 4-bit, reducing total cutoffs to 2.5% (0.9% healthy, **0.0% stalls without answer**, and 1.6% ready-answer stalls) compared to 4.2% in 16-bit (0.9% / 0.2% / 3.1%) and 9.4% in 4-bit (4.9% / 0.7% / 3.8%) under one unified profile.
+Compiled tasks test weight-level anti-stall protection without sampler assistance. Under the zero-penalty code profile, 16-bit loses 6.3% to stalls (2.1% without answer, 4.2% with passing code already written inside `<think>`), while the 4-bit baseline loses 29.2% (12.5% healthy cuts, 6.2% stalls without answer, and 10.4% stalls with passing code) and inflates completed answers to 2.5k tokens. Because closure repair in Cuckoo v1 sits in layers 28 to 31, all 48 programs finish cleanly (38 pass live compilers) in 0.7k completed tokens with intact syntax and zero cutoffs.
 
 ---
 
-## 5. 32K Evaluation
+## 5. Unified 32K Evaluation
 
-At the full 32,768-token ceiling, we compare Cuckoo v1 directly against 16-bit Qwen3.5-9B (temperature 1, presence penalty 1.5) on olympiad mathematics and strict instruction constraints.
+To remove artificial 8K cap truncation on multi-step math and strict reasoning, all four remaining public benchmarks (530 tasks total) are evaluated uniformly at the full **32,768-token generation ceiling** across all three models (16-bit official profile, standard 4-bit official profile, and Cuckoo v1 unified profile). Pooled across all 530 tasks, Cuckoo v1 achieves **89.4% accuracy** (474 of 530), ahead of both 16-bit (87.7%) and 4-bit (88.9%), while cutting stalls without answer in half relative to 4-bit (**2.1% vs. 4.2%**).
 
-![AIME 2026 32K (EN)](../cards/card_cuckoo_v1_b04_aime2026_32k_en.png)
+![GSM8K-200 32K (EN)](../cards/card_cuckoo_v1_b01_gsm8k200_32k_en.png)
 
-*Figure 5. Closure rotations leave long mathematical proofs intact: on AIME 2026 at 32K, Cuckoo v1 matches 16-bit completed proof length (22k) and accuracy (67% vs. 66%) with zero errors among all closed answers and the same healthy-vs-ready cutoff profile.*
+*Figure 3. Lifting the cap to 32K lets 4-bit finish its long GSM8K re-checking (97.0%, matching Cuckoo v1), yet Cuckoo v1 still saves 39% of generated length (2.2k vs. 3.6k tokens) and outperforms 16-bit (92.5%) by +4.5 points.*
 
-AIME 2026 tests whether weight rotations distinguish repetitive stalling from legitimate 20,000-token proofs. Against the public 480-rollout 16-bit benchmark (16 trials per problem; MathArena 16-bit at 32K is 64%), Cuckoo v1 solves 20 of 30 problems at virtually identical completed-answer length (21.6k tokens for both), and **every closed trace gives the exact right answer** (20 correct, zero errors). Across growing caps (8K, 16K, 24K, 32K), Cuckoo v1 climbs 0%, 13%, 47%, 67%, tracking 16-bit (1.3%, 13%, 44%, 66%) at every step. The 3-way cutoff profile matches 16-bit almost identically: 29.0% healthy proofs + 4.0% (19 of 480) ready-answer stalls in 16-bit vs. 30.0% healthy proofs (9 of 30) + 3.3% (1 of 30, already holding the right answer inside `<think>`) in Cuckoo v1, with 0% stalls without answer in both.
+On GSM8K-200 at 32K, matched item-for-item against public 16-bit traces on Hugging Face, expanding the window from 8K to 32K lets both 4-bit and Cuckoo v1 close all 200 items with 0% cutoffs at 97.0% accuracy (194 of 200 vs. 92.5% for 16-bit, which retains 1.0% cutoffs). The remaining gap is reasoning efficiency: standard 4-bit burns an average of 3.63k tokens per completed answer (16-bit takes 3.13k), whereas closure edits let Cuckoo v1 finish at the exact same 97.0% pass rate in **2.22k tokens** (39% shorter than 4-bit and 29% shorter than 16-bit).
 
-![AllenAI IFBench 32K (EN)](../cards/card_cuckoo_v1_b05_ifbench_32k_en.png)
+![ARC-Challenge-200 32K (EN)](../cards/card_cuckoo_v1_b02_arc200_32k_en.png)
 
-*Figure 6. Strict character and formatting puzzles at 32K mark the boundary of the current edit: Cuckoo v1 leads 16-bit on accuracy (67% vs. 64%) with 25% shorter completed answers (5.4k vs. 7.1k) and zero ready-answer stalls, while Stall · no answer deadlocks persist in both models.*
+*Figure 4. Control against premature closure at 32K: on ARC-Challenge-200, Cuckoo v1 ties 4-bit accuracy (96.5%) with zero cutoffs and less than half the completed tokens (0.9k vs. 2.0k).*
 
-AllenAI IFBench combines strict character, word, syllable, and formatting counts without external code execution. Graded with the official evaluator at 32K on the paired 100 prompts, Cuckoo v1 finishes 3 percentage points ahead of 16-bit on strict accuracy (68% vs. 67% loose) while cutting completed-answer length by 25% (5.4k vs. 7.1k tokens; 21% shorter overall) and reducing total cutoffs from 15% (4% healthy, 10% stall without answer, 1% stall with answer) to 12% (1% healthy, 11% stall without answer, 0% stall with answer). On the full 300-prompt suite, it scores 63% strict and 65% loose; across the 288 prompts matching AllenAI's exact strict reference list, it scores 63% strict and 66% loose with 9.4% cutoffs and 5.4k completed tokens (8.0k overall, vs. 65% on the official 16-bit card).
+ARC-Challenge-200 checks whether closure edits cut short reasoning too early. Even at 32K, the 4-bit baseline averages 1.95k completed tokens and still leaves one cutoff (0.5% healthy cap hit) for 96.5% accuracy (193 of 200). Cuckoo v1 achieves the exact same 96.5% (vs. 98.0% for 16-bit) with **zero cutoffs** and **0.91k completed tokens** (less than half of 4-bit and 32% shorter than 16-bit at 1.34k).
 
-Against 16-bit, which applies double the presence penalty (1.5 vs. 0.75), Cuckoo v1 does not lower raw loop count on IFBench (11 vs. 10). Within our own 0.75 profile, moving from an intermediate partial-edit checkpoint (18 loops, 20% cutoffs) to the final build reduced loops by 39%. Item-by-item pairing accounts for the exact +3 strict lead: Cuckoo v1 rescues 10 prompts where 16-bit stalled (+5 strict passes), loses 4 passes on 7 Cuckoo-only loops (on 3 of which 16-bit also failed), and leads 62 to 60 (+2) on the 78 mutually closed prompts.
+![AIME 2026 32K (EN)](../cards/card_cuckoo_v1_b03_aime2026_32k_en.png)
 
-Ten of the 11 loops occur on calculator-free character and syllable puzzles (4 shared deadlocks where 16-bit also hit 32K, plus 6 Cuckoo-only puzzles); only one prompt (title-case checking) loops inside internal reasoning. Three of the 11 loops occur **after `</think>` has closed**, inside the final answer stream before end-of-sequence. Because our rotations act on the reasoning-closure transition, repetition in the final-answer stream sits outside their scope and marks a concrete target for Cuckoo v2.
+*Figure 5. Closure rotations preserve long olympiad proofs while suppressing 4-bit empty loops: on AIME 2026 at 32K, Cuckoo v1 hits 66.7% (ahead of 16-bit at 66.0% and 4-bit at 63.3%) with 0% empty loops vs. 6.7% in 4-bit.*
+
+AIME 2026 tests whether weight rotations distinguish repetitive stalling from legitimate 20,000-token proofs. Against the public 480-rollout 16-bit benchmark (66.0% at 32K; MathArena 16-bit is 64%) and standard 4-bit (63.3%, 19 of 30, with 6.7% stalls without answer), Cuckoo v1 solves 20 of 30 problems (**66.7%**) at matching completed-answer length (21.6k tokens vs. 22.5k for 4-bit), and **every closed trace gives the exact right answer** (20 correct, zero errors). Total cutoffs are 33.3% (30.0% healthy proofs + 3.3% ready-answer stall, 0% empty loops) compared to 36.7% in 4-bit (30.0% healthy + 6.7% empty loops) and 32.9% in 16-bit (31.9% healthy + 1.0% ready-answer stall).
+
+![AIME 2026 80K (EN)](../cards/card_cuckoo_v1_b05_aime2026_80k_en.png)
+
+*Figure 5b. Raising the ceiling from 32K to Qwen3.5-9B's official 80K olympiad headroom separates Cuckoo v1 from standard 4-bit by +16.7 percentage points: 86.7% accuracy (26/30) vs. 70.0% in 4-bit (21/30) and 88.3% in 16-bit.*
+
+At the full 80K ceiling (81,920 tokens), removing healthy 32K length limits exposes true quantization stability. Standard 4-bit only improves to 70.0% (21 of 30) because 13.3% of problems still enter loops (`10.0%` without answer, `3.3%` stalling after stating the answer, plus `3.3%` cap limit; 29.4k completed tokens). Cuckoo v1 eliminates healthy cap cutoffs (`0%`), cuts total cutoffs to 6.7%, shortens completed proofs to 27.8k tokens, and reaches **86.7%** (26 of 30), within 1.7 points of 16-bit (88.3% across 480 rollouts, 29.7k completed tokens, 3.5% healthy cutoffs).
+
+![AllenAI IFBench 32K (EN)](../cards/card_cuckoo_v1_b04_ifbench_32k_en.png)
+
+*Figure 6. Strict character and formatting puzzles at 32K separate weight repair from raw 4-bit quantization: Cuckoo v1 leads both 16-bit (64.0%) and 4-bit (65.0%) at 67.0% accuracy while cutting completed length to 5.4k tokens and cutting loops in half vs. 4-bit (11% vs. 20%).*
+
+AllenAI IFBench combines strict character, word, syllable, and formatting counts without external code execution. Graded uniformly at 32K on the paired 100 prompts, Cuckoo v1 reaches **67.0% strict accuracy** (68.0% loose), ahead of both 4-bit (65.0% strict, 67.0% loose) and 16-bit (64.0% strict, 67.0% loose). Meanwhile Cuckoo v1 cuts completed-answer length to **5.36k tokens** (vs. 7.14k for 16-bit and 7.03k for 4-bit) and cuts total cutoffs to **12.0%** (1.0% healthy, 11.0% stall without answer) compared to **22.0%** in standard 4-bit (2.0% healthy, **20.0% stall without answer**) and 15.0% in 16-bit (5.0% healthy, 10.0% stall without answer). On the full 300-prompt suite, Cuckoo v1 scores 63% strict and 65% loose (63% strict / 66% loose on the 288 exact strict-reference prompts).
+
+Against 16-bit, which applies double the presence penalty (1.5 vs. 0.75), raw loop count sits at 11 vs. 10 (and nearly halves the 20 loops of standard 4-bit under that same 1.5 penalty). Within our 0.75 profile, moving from an intermediate partial-edit checkpoint (18 loops, 20% cutoffs) to the final build reduced loops by 39%. Ten of the 11 Cuckoo v1 loops occur on calculator-free character and syllable puzzles, including three **after `</think>` has closed** inside the final answer stream, marking a concrete target for future work.
 
 ---
 
 ## 6. LongBench v2
 
-To test comprehension on real multi-document prose beyond synthetic needle probes, we are running a 100-document LongBench v2 evaluation spanning 24K to 194K input tokens (median 100K) on A100 with exact FlashAttention-2. Across the first 69 audited documents, Cuckoo v1 scores 64% (74% under 64K; 55% from 64K to 128K) with zero cutoffs, zero loops, and zero answer-extraction errors at 4.5k average generated tokens (the official 16-bit card lists 55% on full LongBench v2). Complete 100-document traces and Figure 7 will follow in v1.1.
+To test comprehension on real multi-document prose beyond synthetic needle probes, we evaluated all **100 documents** of LongBench v2 spanning 24K to 194K input tokens (median 100K) at a 32K generation cap with exact FlashAttention-2. Cuckoo v1 completes all 100 tasks at **65.0% accuracy** (65 of 100, compared to 55% reported on the official 16-bit card) with **3.0% total cutoffs** (1.0% loop, 2.0% healthy cap limit) and 4.3k mean completed output tokens (4,343 tokens).
 
 ---
 
@@ -143,7 +145,7 @@ To test comprehension on real multi-document prose beyond synthetic needle probe
 
 Three boundaries apply to these results. First, all Cuckoo v1 runs use a single sampling seed (seed 42), so 1-to-2-item differences on small suites (AIME 2026 with 30 items, MultiPL-E with 48) sit within normal single-run variance. Second, without external code execution, both 16-bit (10% loops) and Cuckoo v1 (11% loops on paired IFBench) still stall on strict character puzzles, including 3 post-`</think>` loops outside our edited circuit. Third, two common benchmarks were excluded: HumanEval-164 (87%, zero loops) is an older 2021 set near ceiling with no public 16-bit Qwen3.5-9B traces, and MMLU-Pro-140 (65% at 8K, zero loops) had public 16-bit traces that invoked external Python on 83 of 140 items, breaking tool-free parity. Every file, trace, chart, and SHA-256 digest in [Nondual-Observer/cuckoo-v1](https://github.com/Nondual-Observer/cuckoo-v1) can be verified offline with `python3 verification/verify_repo_integrity.py`.
 
-Cuckoo v1 pairs a data-free spherical 4-bit layout with neuron isolation, FP32 recurrent memory gates, a preserved MTP accelerator, and norm-preserving rotations in the top four layers. The resulting quarter-size model matches 16-bit quality up to 32K, runs 3.6x faster on Apple M1 Max, fits 260K context with uncompressed FP16 KV-cache into 13 GB VRAM, and runs every domain under one unified profile. The mathematical derivation of the quantization format and MTP kernels will appear in Paper 2, and whole-network weight tomography and geodesic surgery in Paper 3:
+Cuckoo v1 pairs a data-free spherical 4-bit layout with neuron isolation, FP32 recurrent memory gates, a preserved MTP accelerator, and norm-preserving rotations in the top four layers. The resulting quarter-size model outperforms both 16-bit (87.7%) and standard 4-bit (88.9%) across 530 unified 32K tasks (89.4%), runs 3.8x faster with MTP on Apple M1 Max (61 tok/s, or <= 5.0 GiB CUDA v2 VRAM on L4), fits 260K context with uncompressed FP16 KV-cache into 13 GB VRAM, achieves 65.0% on full 100-document LongBench v2, and runs every domain under one unified profile. The mathematical derivation of the quantization format and MTP kernels will appear in Paper 2, and whole-network weight tomography and geodesic surgery in Paper 3:
 
 - **Paper 2 (forthcoming):** *Data-Free Spherical Quantization, Output-Axis Hadamard Neuron Isolation, and Zero-Rollback MTP Kernels*.
 - **Paper 3 (forthcoming):** *Whole-Network Weight Tomography and Exact Norm-Preserving Geodesic Surgery in Distinction Observable Theory (DOT)*.

@@ -1,6 +1,6 @@
 {
-  "certificate_version": "CUCKOO_V1_PAPER1_CERT_1.0",
-  "generated_at": "2026-12-01 09:49:40 MSK",
+  "certificate_version": "CUCKOO_V1_2_PAPER1_32K_80K_CERT_1.3",
+  "generated_at": "2026-12-11 02:00:00 MSK",
   "public_name": "Cuckoo v1",
   "base_model": "Qwen/Qwen3.5-9B",
   "weights_sha256": {
@@ -18,7 +18,16 @@
     "traces/REF_16BIT_IFBENCH_100_32K.jsonl": 100,
     "traces/REF_4BIT_CODE_CHECK_48_8K.jsonl": 48,
     "traces/REF_4BIT_GSM8K_200_8K.jsonl": 200,
-    "traces/REF_4BIT_ARC_CHALLENGE_200_8K.jsonl": 200
+    "traces/REF_4BIT_ARC_CHALLENGE_200_8K.jsonl": 200,
+    "traces/CUCKOO_V1_GSM8K_200_32K.jsonl": 200,
+    "traces/CUCKOO_V1_ARC_CHALLENGE_200_32K.jsonl": 200,
+    "traces/CUCKOO_V1_LONGBENCH_V2_100_32K.jsonl": 100,
+    "traces/REF_4BIT_GSM8K_200_32K.jsonl": 200,
+    "traces/REF_4BIT_ARC_CHALLENGE_200_32K.jsonl": 200,
+    "traces/REF_4BIT_AIME_2026_30_32K.jsonl": 30,
+    "traces/REF_4BIT_IFBENCH_100_32K.jsonl": 100,
+    "traces/CUCKOO_V1_AIME_2026_30_80K.jsonl": 30,
+    "traces/REF_4BIT_AIME_2026_30_80K.jsonl": 30
   },
   "verified_metrics": {
     "CODE_CHECK_48_8K": {
@@ -743,6 +752,402 @@
         "tok_done_contrib": 0.0
       },
       "official_16bit_card_pct": 55.2
+    },
+    "UNIFORM_32K_3WAY": {
+      "GSM8K_200_32K": {
+        "16-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 185,
+          "score_pct": 92.5,
+          "score_pct_exact": 92.5,
+          "n_closed": 198,
+          "tok_done_mean_k": 3.13,
+          "tok_all_mean_k": 3.28,
+          "cut_tot_pct": 1.0,
+          "cut_healthy_pct": 0.5,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.5,
+          "counts": {
+            "healthy": 1,
+            "loop_noans": 0,
+            "broken_with_ans": 1
+          },
+          "ex_ans": [
+            [
+              "GSM8K_0192",
+              "latch",
+              "stated=Result: $144"
+            ]
+          ]
+        },
+        "4-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 194,
+          "score_pct": 97.0,
+          "score_pct_exact": 97.0,
+          "n_closed": 200,
+          "tok_done_mean_k": 3.63,
+          "tok_all_mean_k": 3.63,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "Cuckoo v1": {
+          "n": 200,
+          "total": 200,
+          "solved": 194,
+          "score_pct": 97.0,
+          "score_pct_exact": 97.0,
+          "n_closed": 200,
+          "tok_done_mean_k": 2.22,
+          "tok_all_mean_k": 2.22,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        }
+      },
+      "ARC_200_32K": {
+        "16-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 196,
+          "score_pct": 98.0,
+          "score_pct_exact": 98.0,
+          "n_closed": 200,
+          "tok_done_mean_k": 1.34,
+          "tok_all_mean_k": 1.34,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "4-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 193,
+          "score_pct": 96.5,
+          "score_pct_exact": 96.5,
+          "n_closed": 199,
+          "tok_done_mean_k": 1.95,
+          "tok_all_mean_k": 2.1,
+          "cut_tot_pct": 0.5,
+          "cut_healthy_pct": 0.5,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 1,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "Cuckoo v1": {
+          "n": 200,
+          "total": 200,
+          "solved": 193,
+          "score_pct": 96.5,
+          "score_pct_exact": 96.5,
+          "n_closed": 200,
+          "tok_done_mean_k": 0.91,
+          "tok_all_mean_k": 0.91,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        }
+      },
+      "AIME_2026_30_32K": {
+        "16-bit": {
+          "n": 480,
+          "total": 480,
+          "solved": 317,
+          "score_pct": 66.0,
+          "score_pct_exact": 66.04,
+          "n_closed": 322,
+          "tok_done_mean_k": 21.63,
+          "tok_all_mean_k": 25.3,
+          "cut_tot_pct": 32.9,
+          "cut_healthy_pct": 31.9,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 1.0,
+          "counts": {
+            "healthy": 153,
+            "loop_noans": 0,
+            "broken_with_ans": 5
+          },
+          "ex_ans": [
+            [
+              "AIME26_R094",
+              "latch",
+              "stated=The answer is 754"
+            ],
+            [
+              "AIME26_R153",
+              "latch",
+              "stated=Final Answer is 39"
+            ],
+            [
+              "AIME26_R173",
+              "latch",
+              "stated=final answer is 50"
+            ],
+            [
+              "AIME26_R360",
+              "latch",
+              "stated=the answer is $669"
+            ],
+            [
+              "AIME26_R363",
+              "latch",
+              "stated=Final Answer is 669"
+            ]
+          ]
+        },
+        "4-bit": {
+          "n": 30,
+          "total": 30,
+          "solved": 19,
+          "score_pct": 63.3,
+          "score_pct_exact": 63.33,
+          "n_closed": 19,
+          "tok_done_mean_k": 22.51,
+          "tok_all_mean_k": 26.27,
+          "cut_tot_pct": 36.7,
+          "cut_healthy_pct": 30.0,
+          "cut_loop_noans_pct": 6.7,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 9,
+            "loop_noans": 2,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "Cuckoo v1": {
+          "n": 30,
+          "total": 30,
+          "solved": 20,
+          "score_pct": 66.7,
+          "score_pct_exact": 66.67,
+          "n_closed": 20,
+          "tok_done_mean_k": 21.57,
+          "tok_all_mean_k": 25.3,
+          "cut_tot_pct": 33.3,
+          "cut_healthy_pct": 30.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 3.3,
+          "counts": {
+            "healthy": 9,
+            "loop_noans": 0,
+            "broken_with_ans": 1
+          },
+          "ex_ans": [
+            [
+              "AIME26_24",
+              "loop",
+              "stated=the answer is 669"
+            ]
+          ]
+        }
+      },
+      "IFBENCH_100_32K": {
+        "16-bit": {
+          "n": 100,
+          "total": 100,
+          "solved": 64,
+          "score_pct": 64.0,
+          "score_pct_exact": 64.0,
+          "n_closed": 85,
+          "tok_done_mean_k": 7.14,
+          "tok_all_mean_k": 10.99,
+          "cut_tot_pct": 15.0,
+          "cut_healthy_pct": 5.0,
+          "cut_loop_noans_pct": 10.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 5,
+            "loop_noans": 10,
+            "broken_with_ans": 0
+          },
+          "ex_ans": [],
+          "loose_solved": 67,
+          "loose_pct": 67.0
+        },
+        "4-bit": {
+          "n": 100,
+          "total": 100,
+          "solved": 65,
+          "score_pct": 65.0,
+          "score_pct_exact": 65.0,
+          "n_closed": 78,
+          "tok_done_mean_k": 7.03,
+          "tok_all_mean_k": 12.7,
+          "cut_tot_pct": 22.0,
+          "cut_healthy_pct": 2.0,
+          "cut_loop_noans_pct": 20.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 2,
+            "loop_noans": 20,
+            "broken_with_ans": 0
+          },
+          "ex_ans": [],
+          "loose_solved": 67,
+          "loose_pct": 67.0
+        },
+        "Cuckoo v1": {
+          "n": 100,
+          "total": 100,
+          "solved": 67,
+          "score_pct": 67.0,
+          "score_pct_exact": 67.0,
+          "n_closed": 88,
+          "tok_done_mean_k": 5.36,
+          "tok_all_mean_k": 8.65,
+          "cut_tot_pct": 12.0,
+          "cut_healthy_pct": 1.0,
+          "cut_loop_noans_pct": 11.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 1,
+            "loop_noans": 11,
+            "broken_with_ans": 0
+          },
+          "ex_ans": [],
+          "loose_solved": 68,
+          "loose_pct": 68.0
+        }
+      }
+    },
+    "LONGBENCH_V2_100_32K": {
+      "done": 100,
+      "total": 100,
+      "cap": 32768,
+      "pass": 65,
+      "acc_pct": 65.0,
+      "loop": 1,
+      "loop_pct": 1.0,
+      "limit": 2,
+      "limit_pct": 2.0,
+      "cut_total": 3,
+      "cut_pct": 3.0,
+      "wrong": 32,
+      "loop_ids": [
+        "G2_LB2_008"
+      ],
+      "limit_ids": [
+        "G2_LB2_064",
+        "G2_LB2_028"
+      ],
+      "mean_tok": 5195.7,
+      "median_tok": 4244.0,
+      "mean_tok_completed": 4343.0,
+      "tok_done_contrib": 4212.7
+    },
+    "M1_MAX_V12_SPEED": {
+      "platform": "Apple Silicon M1 Max 32 GiB (Metal / MLX)",
+      "sph": "Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph",
+      "mtp_sph": "Qwen35_9B_v31_MTP_S63_FP16.sph",
+      "load_s": 4.04,
+      "rss_no_mtp_gib": 4.159,
+      "rss_with_mtp_gib": 2.918,
+      "mlx_active_gib": 4.575,
+      "mlx_peak_gib": 5.58,
+      "b1_t0_std_tok_s_mean": 41.03,
+      "b1_t0_mtp_k1_tok_s_mean": 63.0,
+      "b1_t0_bit_exact_all": false,
+      "b1_op_std_tok_s_mean": 41.04,
+      "b1_op_mtp_k1_tok_s_mean": 61.0,
+      "b1_op_mtp_accept_rate_mean": 0.9146,
+      "b4_agg_decode_tok_s": 363.91,
+      "b6_agg_decode_tok_s": 570.18
+    },
+    "AIME_2026_30_80K": {
+      "16-bit": {
+        "n": 480,
+        "total": 480,
+        "solved": 424,
+        "score_pct": 88.3,
+        "score_pct_exact": 88.33,
+        "n_closed": 463,
+        "tok_done_mean_k": 29.68,
+        "tok_all_mean_k": 31.53,
+        "cut_tot_pct": 3.5,
+        "cut_healthy_pct": 3.5,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 17,
+          "loop_noans": 0,
+          "broken_with_ans": 0
+        }
+      },
+      "4-bit": {
+        "n": 30,
+        "total": 30,
+        "solved": 21,
+        "score_pct": 70.0,
+        "score_pct_exact": 70.0,
+        "n_closed": 25,
+        "tok_done_mean_k": 29.44,
+        "tok_all_mean_k": 38.19,
+        "cut_tot_pct": 16.7,
+        "cut_healthy_pct": 3.3,
+        "cut_loop_noans_pct": 10.0,
+        "cut_broken_with_ans_pct": 3.3,
+        "counts": {
+          "healthy": 1,
+          "loop_noans": 3,
+          "broken_with_ans": 1
+        }
+      },
+      "Cuckoo v1": {
+        "n": 30,
+        "total": 30,
+        "solved": 26,
+        "score_pct": 86.7,
+        "score_pct_exact": 86.67,
+        "n_closed": 28,
+        "tok_done_mean_k": 27.82,
+        "tok_all_mean_k": 31.43,
+        "cut_tot_pct": 6.7,
+        "cut_healthy_pct": 0.0,
+        "cut_loop_noans_pct": 6.7,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "loop_noans": 2,
+          "broken_with_ans": 0
+        }
+      }
     }
   },
   "cutoff_3way_audit": {
@@ -1137,6 +1542,300 @@
           "healthy": 4,
           "stall_no_answer": 0,
           "stall_has_answer": 7
+        }
+      }
+    },
+    "benchmarks_32k": {
+      "GSM8K_200_32K": {
+        "16-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 185,
+          "score_pct": 92.5,
+          "score_pct_exact": 92.5,
+          "n_closed": 198,
+          "tok_done_mean_k": 3.13,
+          "tok_all_mean_k": 3.28,
+          "cut_tot_pct": 1.0,
+          "cut_healthy_pct": 0.5,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.5,
+          "counts": {
+            "healthy": 1,
+            "loop_noans": 0,
+            "broken_with_ans": 1
+          },
+          "ex_ans": [
+            [
+              "GSM8K_0192",
+              "latch",
+              "stated=Result: $144"
+            ]
+          ]
+        },
+        "4-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 194,
+          "score_pct": 97.0,
+          "score_pct_exact": 97.0,
+          "n_closed": 200,
+          "tok_done_mean_k": 3.63,
+          "tok_all_mean_k": 3.63,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "Cuckoo v1": {
+          "n": 200,
+          "total": 200,
+          "solved": 194,
+          "score_pct": 97.0,
+          "score_pct_exact": 97.0,
+          "n_closed": 200,
+          "tok_done_mean_k": 2.22,
+          "tok_all_mean_k": 2.22,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        }
+      },
+      "ARC_200_32K": {
+        "16-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 196,
+          "score_pct": 98.0,
+          "score_pct_exact": 98.0,
+          "n_closed": 200,
+          "tok_done_mean_k": 1.34,
+          "tok_all_mean_k": 1.34,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "4-bit": {
+          "n": 200,
+          "total": 200,
+          "solved": 193,
+          "score_pct": 96.5,
+          "score_pct_exact": 96.5,
+          "n_closed": 199,
+          "tok_done_mean_k": 1.95,
+          "tok_all_mean_k": 2.1,
+          "cut_tot_pct": 0.5,
+          "cut_healthy_pct": 0.5,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 1,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "Cuckoo v1": {
+          "n": 200,
+          "total": 200,
+          "solved": 193,
+          "score_pct": 96.5,
+          "score_pct_exact": 96.5,
+          "n_closed": 200,
+          "tok_done_mean_k": 0.91,
+          "tok_all_mean_k": 0.91,
+          "cut_tot_pct": 0.0,
+          "cut_healthy_pct": 0.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 0,
+            "loop_noans": 0,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        }
+      },
+      "AIME_2026_30_32K": {
+        "16-bit": {
+          "n": 480,
+          "total": 480,
+          "solved": 317,
+          "score_pct": 66.0,
+          "score_pct_exact": 66.04,
+          "n_closed": 322,
+          "tok_done_mean_k": 21.63,
+          "tok_all_mean_k": 25.3,
+          "cut_tot_pct": 32.9,
+          "cut_healthy_pct": 31.9,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 1.0,
+          "counts": {
+            "healthy": 153,
+            "loop_noans": 0,
+            "broken_with_ans": 5
+          },
+          "ex_ans": [
+            [
+              "AIME26_R094",
+              "latch",
+              "stated=The answer is 754"
+            ],
+            [
+              "AIME26_R153",
+              "latch",
+              "stated=Final Answer is 39"
+            ],
+            [
+              "AIME26_R173",
+              "latch",
+              "stated=final answer is 50"
+            ],
+            [
+              "AIME26_R360",
+              "latch",
+              "stated=the answer is $669"
+            ],
+            [
+              "AIME26_R363",
+              "latch",
+              "stated=Final Answer is 669"
+            ]
+          ]
+        },
+        "4-bit": {
+          "n": 30,
+          "total": 30,
+          "solved": 19,
+          "score_pct": 63.3,
+          "score_pct_exact": 63.33,
+          "n_closed": 19,
+          "tok_done_mean_k": 22.51,
+          "tok_all_mean_k": 26.27,
+          "cut_tot_pct": 36.7,
+          "cut_healthy_pct": 30.0,
+          "cut_loop_noans_pct": 6.7,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 9,
+            "loop_noans": 2,
+            "broken_with_ans": 0
+          },
+          "ex_ans": []
+        },
+        "Cuckoo v1": {
+          "n": 30,
+          "total": 30,
+          "solved": 20,
+          "score_pct": 66.7,
+          "score_pct_exact": 66.67,
+          "n_closed": 20,
+          "tok_done_mean_k": 21.57,
+          "tok_all_mean_k": 25.3,
+          "cut_tot_pct": 33.3,
+          "cut_healthy_pct": 30.0,
+          "cut_loop_noans_pct": 0.0,
+          "cut_broken_with_ans_pct": 3.3,
+          "counts": {
+            "healthy": 9,
+            "loop_noans": 0,
+            "broken_with_ans": 1
+          },
+          "ex_ans": [
+            [
+              "AIME26_24",
+              "loop",
+              "stated=the answer is 669"
+            ]
+          ]
+        }
+      },
+      "IFBENCH_100_32K": {
+        "16-bit": {
+          "n": 100,
+          "total": 100,
+          "solved": 64,
+          "score_pct": 64.0,
+          "score_pct_exact": 64.0,
+          "n_closed": 85,
+          "tok_done_mean_k": 7.14,
+          "tok_all_mean_k": 10.99,
+          "cut_tot_pct": 15.0,
+          "cut_healthy_pct": 5.0,
+          "cut_loop_noans_pct": 10.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 5,
+            "loop_noans": 10,
+            "broken_with_ans": 0
+          },
+          "ex_ans": [],
+          "loose_solved": 67,
+          "loose_pct": 67.0
+        },
+        "4-bit": {
+          "n": 100,
+          "total": 100,
+          "solved": 65,
+          "score_pct": 65.0,
+          "score_pct_exact": 65.0,
+          "n_closed": 78,
+          "tok_done_mean_k": 7.03,
+          "tok_all_mean_k": 12.7,
+          "cut_tot_pct": 22.0,
+          "cut_healthy_pct": 2.0,
+          "cut_loop_noans_pct": 20.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 2,
+            "loop_noans": 20,
+            "broken_with_ans": 0
+          },
+          "ex_ans": [],
+          "loose_solved": 67,
+          "loose_pct": 67.0
+        },
+        "Cuckoo v1": {
+          "n": 100,
+          "total": 100,
+          "solved": 67,
+          "score_pct": 67.0,
+          "score_pct_exact": 67.0,
+          "n_closed": 88,
+          "tok_done_mean_k": 5.36,
+          "tok_all_mean_k": 8.65,
+          "cut_tot_pct": 12.0,
+          "cut_healthy_pct": 1.0,
+          "cut_loop_noans_pct": 11.0,
+          "cut_broken_with_ans_pct": 0.0,
+          "counts": {
+            "healthy": 1,
+            "loop_noans": 11,
+            "broken_with_ans": 0
+          },
+          "ex_ans": [],
+          "loose_solved": 68,
+          "loose_pct": 68.0
         }
       }
     }

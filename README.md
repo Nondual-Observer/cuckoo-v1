@@ -9,7 +9,7 @@
 > **Weights:** [Hugging Face](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) · **Theory (DOT):** [Hexagon Part I: 2612.00140v1](https://hexagonmath.org/abs/2612.00140v1) ([PDF](https://hexagonmath.org/pdf/2612.00140v1)) · [Part II: 2612.00141v1](https://hexagonmath.org/abs/2612.00141v1) ([PDF](https://hexagonmath.org/pdf/2612.00141v1)) · [DOTheory](https://github.com/Nondual-Observer/DOTheory) ([DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643))  
 > **Prior releases:** SGNE-CC v1 + v2 ([Hexagon: 2611.00955v1](https://hexagonmath.org/abs/2611.00955v1) · [v1 DOI: 10.5281/zenodo.24235218](https://doi.org/10.5281/zenodo.24235218) · [v2 DOI: 10.5281/zenodo.24398165](https://doi.org/10.5281/zenodo.24398165))
 
-Standard 4-bit compression breaks reasoning closure in models like Qwen3.5-9B: rounding noise triggers long self-checking loops, while the 16-bit original forces users to switch between two incompatible penalty profiles for code and math. Cuckoo v1 compresses Qwen3.5-9B (8.95B parameters, 262K context) to 4.45 GB (27% of 16-bit) without calibration data and repairs closure inside the weights via 114 exact norm-preserving rotations in the top four layers (28 to 31), leaving layers 0 to 27 untouched. With its optional 123 MB MTP accelerator, single-stream decode on Apple M1 Max rises from 46 to 59 tok/s (3.6x over 16-bit) under one shared profile (temperature 0.6, presence penalty 0.75) across code, math, science, instructions, and 260K context.
+Standard 4-bit compression breaks reasoning closure in models like Qwen3.5-9B: rounding noise triggers long self-checking loops, while the 16-bit original forces users to switch between two incompatible penalty profiles for code and math. Cuckoo v1 compresses Qwen3.5-9B (8.95B parameters, 262K context) to 4.45 GB (27% of 16-bit) without calibration data and repairs closure inside the weights via 114 exact norm-preserving rotations in the top four layers (28 to 31), leaving layers 0 to 27 untouched. Single-stream decode on Apple M1 Max reaches 41 tok/s plain and 61 tok/s with the optional 123 MB MTP accelerator (3.8x over 16-bit; up to 570 tok/s at batch 6) under one shared profile (temperature 0.6, presence penalty 0.75) across code, math, science, instructions, and 260K context.
 
 Full methodology, charts, loop analysis, and limitations are in **[Paper 1](article/ARTICLE_EN.md)**.
 
@@ -24,13 +24,14 @@ All baselines run in the official Qwen3.5-9B profiles (zero presence penalty for
 | Benchmark | 16-bit (17 GB) | 4-bit | **Cuckoo v1 (4.45 GB)** |
 | :--- | :---: | :---: | :---: |
 | MultiPL-E Code (48 tasks, 8K) | 77% | 60% | **79%** |
-| GSM8K-200 (8K) | 89% | 89% | **94%** |
-| ARC-Challenge-200 (8K) | 98% | 94% | **97%** |
-| All 8K combined (448 tasks) | 92% | 88% | **93%** |
-| AIME 2026 (30 tasks, 32K) | 66% | n/a | **67%** |
-| AllenAI IFBench (100 paired, 32K) | 64% | n/a | **67%** |
+| GSM8K-200 (32K) | 92.5% | **97.0%** | **97.0%** |
+| ARC-Challenge-200 (32K) | **98.0%** | 96.5% | 96.5% |
+| AIME 2026 (30 tasks, 32K) | 66.0% | 63.3% | **66.7%** |
+| AllenAI IFBench (100 paired, 32K) | 64.0% | 65.0% | **67.0%** |
+| All 32K combined (530 tasks) | 87.7% | 88.9% | **89.4%** |
+| AIME 2026 (30 tasks, 80K) | **88.3%** | 70.0% | 86.7% |
 
-On the full 300-prompt AllenAI IFBench set, Cuckoo v1 reaches 63% strict and 65% loose (vs. 65% on the official 16-bit card).
+On the full 300-prompt AllenAI IFBench set, Cuckoo v1 reaches 63% strict and 65% loose (vs. 65% on the official 16-bit card). On complete LongBench v2 (100 real documents, 24K to 194K, 32K cap), Cuckoo v1 achieves **65.0% (65/100)** (vs. 55% on the official 16-bit card) with 3.0% cutoffs (1% loop, 2% cap limit).
 
 ### Cutoffs (3-Way Breakdown)
 
@@ -39,11 +40,12 @@ Unclosed `<think>` traces are scored strictly as 0 (only final stated answers af
 | Benchmark | 16-bit | 4-bit | **Cuckoo v1** |
 | :--- | :---: | :---: | :---: |
 | MultiPL-E Code (8K) | 6.3% (0% / 2.1% / 4.2%) | 29% (12.5% / 6.2% / 10.4%) | **0% (0% / 0% / 0%)** |
-| GSM8K-200 (8K) | 7.5% (1.5% / 0% / 6.0%) | 9.5% (4.5% / 0% / 5.0%) | **5.0% (2.0% / 0% / 3.0%)** |
-| ARC-Challenge-200 (8K) | 0.5% (0.5% / 0% / 0%) | 4.5% (3.5% / 0% / 1.0%) | **0.5% (0% / 0% / 0.5%)** |
-| All 8K combined (448 tasks) | 4.2% (0.9% / 0.2% / 3.1%) | 9.4% (4.9% / 0.7% / 3.8%) | **2.5% (0.9% / 0% / 1.6%)** |
-| AIME 2026 (32K) | 33% (29.0% / 0% / 4.0%) | n/a | **33% (30.0% / 0% / 3.3%)** |
-| AllenAI IFBench (100 paired, 32K) | 15% (4.0% / 10.0% / 1.0%) | n/a | **12% (1.0% / 11.0% / 0%)** |
+| GSM8K-200 (32K) | 1.0% (0.5% / 0% / 0.5%) | **0% (0% / 0% / 0%)** | **0% (0% / 0% / 0%)** |
+| ARC-Challenge-200 (32K) | **0% (0% / 0% / 0%)** | 0.5% (0.5% / 0% / 0%) | **0% (0% / 0% / 0%)** |
+| AIME 2026 (32K) | 32.9% (31.9% / 0% / 1.0%) | 36.7% (30.0% / 6.7% / 0%) | **33.3% (30.0% / 0% / 3.3%)** |
+| AllenAI IFBench (100 paired, 32K) | 15.0% (5.0% / 10.0% / 0%) | 22.0% (2.0% / 20.0% / 0%) | **12.0% (1.0% / 11.0% / 0%)** |
+| All 32K combined (530 tasks) | 5.1% (2.9% / 1.9% / 0.2%) | 6.4% (2.3% / 4.2% / 0%) | **4.2% (1.9% / 2.1% / 0.2%)** |
+| AIME 2026 (30 tasks, 80K) | **3.5% (3.5% / 0% / 0%)** | 16.7% (3.3% / 10.0% / 3.3%) | 6.7% (0% / 6.7% / 0%) |
 
 ### Mean Completed Answer Length (Tokens)
 
@@ -52,20 +54,23 @@ Clean average token length across finished responses only (excluding unfinished 
 | Benchmark | 16-bit | 4-bit | **Cuckoo v1** |
 | :--- | :---: | :---: | :---: |
 | MultiPL-E Code (8K) | 1.1k | 2.5k | **0.7k** |
-| GSM8K-200 (8K) | 2.4k | 2.9k | **1.9k** |
-| ARC-Challenge-200 (8K) | 1.3k | 1.8k | **0.9k** |
-| AIME 2026 (32K) | 22k | n/a | **22k** |
-| AllenAI IFBench (100 paired, 32K) | 7.1k | n/a | **5.4k** |
+| GSM8K-200 (32K) | 3.1k | 3.6k | **2.2k** |
+| ARC-Challenge-200 (32K) | 1.3k | 2.0k | **0.9k** |
+| AIME 2026 (32K) | 22k | 23k | **22k** |
+| AllenAI IFBench (100 paired, 32K) | 7.1k | 7.0k | **5.4k** |
+| AIME 2026 (30 tasks, 80K) | 29.7k | 29.4k | **27.8k** |
 
-- **Long context and KV-cache up to 260K:** all 6 retrieval and arithmetic checks at 32K, 131K, and 260K pass on a single 16 GB NVIDIA Tesla T4. Uncompressed FP16 KV-cache occupies 1 GB at 32K, 4 GB at 131K, and 8 GB at 260K (plus a fixed 50 MB recurrent state), keeping total peak VRAM at 13 GB (vs. ~25 GB RAM in 16-bit). Real-document LongBench v2 (100 docs, 24K to 194K) is finishing on A100 (69 of 100 checked so far: 64%, 0 loops, 0 cutoffs) and will be added in v1.1.
-- **Benchmark charts:** [Code 8K](cards/card_cuckoo_v1_b01_code48_8k_en.png) · [GSM8K 8K](cards/card_cuckoo_v1_b02_gsm8k200_8k_en.png) · [ARC 8K](cards/card_cuckoo_v1_b03_arc200_8k_en.png) · [AIME 2026 32K](cards/card_cuckoo_v1_b04_aime2026_32k_en.png) · [IFBench 32K](cards/card_cuckoo_v1_b05_ifbench_32k_en.png)
+- **Official 80K olympiad headroom (AIME 2026):** lifting the generation ceiling from 32K to Qwen3.5-9B's native 80K olympiad cap eliminates healthy cap cutoffs (`0%`) and raises Cuckoo v1 to **86.7% (26/30)**, **+16.7 pp** above standard 4-bit (70.0%, 21/30) and close to 16-bit (88.3% across 480 rollouts) with 6.7% total cutoffs vs. 16.7% in 4-bit.
+
+- **Long context and KV-cache up to 260K:** all 6 retrieval and arithmetic checks at 32K, 131K, and 260K pass on a single 16 GB NVIDIA Tesla T4. Uncompressed FP16 KV-cache occupies 1 GB at 32K, 4 GB at 131K, and 8 GB at 260K (plus a fixed 50 MB recurrent state), keeping total peak VRAM at 13 GB (vs. ~25 GB RAM in 16-bit). On full LongBench v2 (100 real documents, 24K to 194K input tokens), Cuckoo v1 finishes all 100 tasks at **65.0% accuracy** with 3.0% cutoffs (1 loop, 2 healthy cap limits) and 4.3k average completed output tokens.
+- **Benchmark charts:** [Code 8K](cards/card_cuckoo_v1_b01_code48_8k_en.png) · [GSM8K 32K](cards/card_cuckoo_v1_b01_gsm8k200_32k_en.png) · [ARC 32K](cards/card_cuckoo_v1_b02_arc200_32k_en.png) · [AIME 2026 32K](cards/card_cuckoo_v1_b03_aime2026_32k_en.png) · [IFBench 32K](cards/card_cuckoo_v1_b04_ifbench_32k_en.png) · [AIME 2026 80K](cards/card_cuckoo_v1_b05_aime2026_80k_en.png)
 
 ## Weight Files
 
 | File | Role | Exact Size | SHA-256 |
 | :--- | :--- | ---: | :--- |
 | `Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph` | Main 4-bit weights | 4.45 GB (4,782,276,416 B) | `52d1e1597599012f7d651bb82e49bd09baa6224faaf70f850a564725da4eefba` |
-| `Qwen35_9B_v31_MTP_S63_FP16.sph` | Optional MTP accelerator (1.28x) | 123 MB (129,324,416 B) | `3c60a7961eb134feee1cb7b7d46a1f5c2053653135ca3be1c2ca25916a6d6994` |
+| `Qwen35_9B_v31_MTP_S63_FP16.sph` | Optional MTP accelerator (1.49x, 91.5% accept) | 123 MB (129,324,416 B) | `3c60a7961eb134feee1cb7b7d46a1f5c2053653135ca3be1c2ca25916a6d6994` |
 
 ## Quickstart
 
@@ -84,7 +89,7 @@ python3 engine/cuckoo_engine.py \
   --temp 0.6 --presence-penalty 0.75 --top-p 0.95 --top-k 20 --max-tokens 8192 \
   --prompt "Write a lock-free ring buffer in C++17 and explain memory ordering."
 
-# 4. Optional: Apple Silicon with the 123 MB MTP accelerator (59 tok/s on M1 Max)
+# 4. Optional: Apple Silicon with the 123 MB MTP accelerator (61 tok/s on M1 Max)
 python3 engine/cuckoo_mtp_speculative.py \
   --sph /path/to/Qwen35_9B_v32_S63_FP16_SGNE_S4_BIVECTOR_PUBLIC.sph \
   --mtp-sph /path/to/Qwen35_9B_v31_MTP_S63_FP16.sph \
@@ -118,7 +123,7 @@ The `engine/cuda_v2/` runtime runs the exact same existing Hugging Face `.sph` w
 ## Repository Contents
 
 - **article/**: Paper 1 ([English](article/ARTICLE_EN.md) and [Russian](article/ARTICLE_RU.md)) with charts, audit details, and limitations. Papers 2 and 3 (quantization math and weight-space analysis) will be published separately.
-- **cards/**: 12 benchmark and specification charts (EN and RU).
+- **cards/**: 14 benchmark and specification charts (EN and RU).
 - **docs/**: binary file reader specification ([SPH_V3_READER_SPEC.md](docs/SPH_V3_READER_SPEC.md)).
 - **engine/**: standalone runtime for Apple Metal (`cuckoo_engine.py`, `cuckoo_mtp_speculative.py`), low-VRAM 6 GB+ NVIDIA CUDA/Triton runtime with 4-bit Spherical TieredKV (`engine/cuda_v2/`), and local OpenAI/Ollama-compatible live SSE API server (`cuckoo_server.py`).
 - **notebooks/**: one-click Google Colab T4 interactive demo and verification notebook ([Cuckoo_v1_Colab_T4.ipynb](notebooks/Cuckoo_v1_Colab_T4.ipynb)).
