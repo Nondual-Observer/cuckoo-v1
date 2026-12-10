@@ -6,9 +6,9 @@ authors:
   - family-names: "Zhuk"
     given-names: "Igor M."
     orcid: "https://orcid.org/0009-0003-1670-8388"
-version: "1.0.0"
+version: "1.1.0"
 doi: "10.5281/zenodo.24706354"
-date-released: "2026-12-01"
+date-released: "2026-12-11"
 repository-code: "https://github.com/Nondual-Observer/cuckoo-v1"
 url: "https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo"
 # Released under Cuckoo Non-Commercial Research License v1.0 ("No patent license is granted for commercial use.")

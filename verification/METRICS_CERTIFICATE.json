@@ -1,6 +1,6 @@
 {
-  "certificate_version": "CUCKOO_V1_2_PAPER1_32K_80K_CERT_1.3",
-  "generated_at": "2026-12-11 02:00:00 MSK",
+  "certificate_version": "CUCKOO_V1.1.0_PAPER1_32K_80K_CERT",
+  "generated_at": "2026-12-11 02:10:00 MSK",
   "public_name": "Cuckoo v1",
   "base_model": "Qwen/Qwen3.5-9B",
   "weights_sha256": {
@@ -1839,5 +1839,6 @@
         }
       }
     }
-  }
+  },
+  "release_version": "1.1.0"
 }

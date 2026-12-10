@@ -1,6 +1,6 @@
-# Cuckoo v1 (Qwen/Qwen3.5-9B)
+# Cuckoo v1 (Qwen/Qwen3.5-9B · Release v1.1.0)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Nondual-Observer/cuckoo-v1/blob/main/notebooks/Cuckoo_v1_Colab_T4.ipynb) [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24706353.svg)](https://doi.org/10.5281/zenodo.24706353) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-2ea44f?logo=github)](https://github.com/Nondual-Observer/cuckoo-v1/releases/tag/v1.1.0) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Nondual-Observer/cuckoo-v1/blob/main/notebooks/Cuckoo_v1_Colab_T4.ipynb) [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24706353.svg)](https://doi.org/10.5281/zenodo.24706353) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
 **[Russian README](README_RU.md)** · **[Paper 1 (EN)](article/ARTICLE_EN.md)** · **[Paper 1 (RU)](article/ARTICLE_RU.md)** · **[Colab T4 Demo & Verify](notebooks/Cuckoo_v1_Colab_T4.ipynb)** · **[Container Spec](docs/SPH_V3_READER_SPEC.md)** · **[Datasets & Licenses](DATASETS_AND_LICENSES.md)**
 
@@ -12,6 +12,11 @@
 Standard 4-bit compression breaks reasoning closure in models like Qwen3.5-9B: rounding noise triggers long self-checking loops, while the 16-bit original forces users to switch between two incompatible penalty profiles for code and math. Cuckoo v1 compresses Qwen3.5-9B (8.95B parameters, 262K context) to 4.45 GB (27% of 16-bit) without calibration data and repairs closure inside the weights via 114 exact norm-preserving rotations in the top four layers (28 to 31), leaving layers 0 to 27 untouched. Single-stream decode on Apple M1 Max reaches 41 tok/s plain and 61 tok/s with the optional 123 MB MTP accelerator (3.8x over 16-bit; up to 570 tok/s at batch 6) under one shared profile (temperature 0.6, presence penalty 0.75) across code, math, science, instructions, and 260K context.
 
 Full methodology, charts, loop analysis, and limitations are in **[Paper 1](article/ARTICLE_EN.md)**.
+
+> **What's New in v1.1.0 (2026-12-11):**
+> - **Weights (`v1`, Dec 5) unchanged:** both `.sph` weight files (`4.45 GB` + `123 MB` MTP, SHA-256 `52d1e159...`) remain bit-exact - existing users **do NOT need to re-download weights**.
+> - **Engine update (`git pull`):** added `engine/cuda_v2/` (`<= 5.0 GB` VRAM up to `64K` via 4-bit Spherical TieredKV + Triton W4A16), `QUAD_SWZ8` Apple Metal kernels + `61 tok/s` GPU MTP, and OpenAI `tools`, SSE, and `response_format` (`json_object` / `json_schema`).
+> - **Expanded benchmarks:** full unified `32K` ceiling across 530 tasks (`89.4%`), full 100-doc `LongBench v2` (`65.0%`), and native `80K` `AIME 2026` (`86.7%` vs. `70.0%` standard 4-bit).
 
 ![Cuckoo v1 Model Specifications (EN)](cards/card_cuckoo_v1_01_specs_3way_en.png)
 

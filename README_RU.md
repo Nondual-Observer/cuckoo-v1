@@ -1,6 +1,6 @@
-# Cuckoo v1 (Qwen/Qwen3.5-9B)
+# Cuckoo v1 (Qwen/Qwen3.5-9B · Релиз v1.1.0)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Nondual-Observer/cuckoo-v1/blob/main/notebooks/Cuckoo_v1_Colab_T4.ipynb) [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24706353.svg)](https://doi.org/10.5281/zenodo.24706353) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0-2ea44f?logo=github)](https://github.com/Nondual-Observer/cuckoo-v1/releases/tag/v1.1.0) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Nondual-Observer/cuckoo-v1/blob/main/notebooks/Cuckoo_v1_Colab_T4.ipynb) [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) [![Zenodo DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24706353.svg)](https://doi.org/10.5281/zenodo.24706353) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
 **[English README](README.md)** · **[Статья 1 (RU)](article/ARTICLE_RU.md)** · **[Paper 1 (EN)](article/ARTICLE_EN.md)** · **[Запуск в Colab T4](notebooks/Cuckoo_v1_Colab_T4.ipynb)** · **[Спецификация формата](docs/SPH_V3_READER_SPEC.md)** · **[Датасеты и лицензии](DATASETS_AND_LICENSES.md)**
 
@@ -12,6 +12,11 @@
 Стандартное 4-битное сжатие нарушает закрытие рассуждений в моделях вроде Qwen3.5-9B: шум округления запускает длинные самопроверки, а 16-битный оригинал вынуждает переключать два несовместимых режима для кода и математики. Cuckoo v1 сжимает Qwen3.5-9B (8,95 млрд параметров, контекст до 262K) до 4,45 ГБ (27% от 16-битной модели) без калибровочных текстов и чинит закрытие рассуждений прямо в весах через 114 точных поворотов без изменения длин строк в верхних четырёх слоях (28..31); первые 28 слоёв не тронуты. Однопоточная скорость на Apple M1 Max достигает 41 ток/с и поднимается до 61 ток/с с отдельным 123-мегабайтным модулем ускорения MTP (в 3,8 раза быстрее 16-bit; до 570 ток/с при батче 6) в одном общем режиме (температура 0,6, штраф за повторы 0,75) на коде, математике, науке, инструкциях и контексте до 260K.
 
 Полный разбор бенчмарков, графики, анализ петель и ограничения вынесены в **[Статью 1](article/ARTICLE_RU.md)**.
+
+> **Что нового в релизе v1.1.0 (11.12.2026):**
+> - **Веса (`v1`, 5 дек) без изменений:** оба `.sph`-файла (`4,45 ГБ` + `123 МБ` MTP, SHA-256 `52d1e159...`) остались побитово теми же - **перекачивать веса тем, кто уже скачал, не нужно**.
+> - **Обновление кода (`git pull`):** добавлен движок `engine/cuda_v2/` (`<= 5,0 ГБ` VRAM до `64K` за счёт 4-битного Spherical TieredKV и Triton W4A16), ядра Apple Metal `QUAD_SWZ8` + однографовый MTP `61 ток/с`, а в API-сервер добавлены OpenAI `tools`, SSE-стриминг и `response_format` (`json_object` / `json_schema`).
+> - **Расширенные бенчмарки:** единый потолок `32K` на 530 задачах (`89,4%`), полный `LongBench v2` (`65,0%` на 100 документах) и олимпиадный лимит `AIME 2026 @ 80K` (`86,7%` против `70,0%` у обычной 4-bit).
 
 ![Спецификации моделей Cuckoo v1 (RU)](cards/card_cuckoo_v1_01_specs_3way_ru.png)
 
