@@ -1,7 +1,7 @@
 # Datasets, Base Model, and Licensing
 
 ## License Scope (Cuckoo Non-Commercial Research License v1.0)
-The [Cuckoo Non-Commercial Research License v1.0](LICENSE) applies to all original code (`engine/`, `verification/`, `bf16_patch/`), documentation and Paper 1 (`README*.md`, `article/`, `docs/`), visualization cards (`cards/`), and generated model output traces (`traces/`) produced by the author (**No patent license is granted for commercial use.**).
+The [Cuckoo Non-Commercial Research License v1.0](LICENSE) applies to all original code (`include/sph/`, `python/`, `verification/`, `bf16_patch/`), documentation and Paper 1 (`README*.md`, `article/`, `docs/`), visualization cards (`cards/`), and generated model output traces (`traces/`) produced by the author (**No patent license is granted for commercial use.**).
 
 ## Base Model
 - **Model:** [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) by the Qwen Team (Alibaba Cloud), licensed under **Apache-2.0**. Raw 16-bit weights are not redistributed here; the quantized Cuckoo v1 weights are hosted on Hugging Face.
