@@ -1,0 +1,496 @@
+{
+  "schema": "cuckoo_v2_9b_32k_80k_audit_v1",
+  "model": "Qwen3.5-9B-DOT-Cuckoo (qwen35-9b-cuckoo-v2_1-sgne-s4.sph)",
+  "file_bytes": 5606268160,
+  "file_sha256": "e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863",
+  "runtime": "cuckoo-runtime v0.2.0",
+  "suites": {
+    "MultiPL_E_Code_48_8K": {
+      "16bit": {
+        "n": 48,
+        "solved": 37,
+        "score_pct": 77.1,
+        "n_closed": 45,
+        "tok_done_mean_k": 1.11,
+        "cut_tot_pct": 6.2,
+        "cut_healthy_pct": 0.0,
+        "cut_loop_noans_pct": 2.1,
+        "cut_broken_with_ans_pct": 4.2,
+        "counts": {
+          "healthy": 0,
+          "loop_noans": 1,
+          "broken_with_ans": 2
+        }
+      },
+      "4bit": {
+        "n": 48,
+        "solved": 29,
+        "score_pct": 60.4,
+        "n_closed": 34,
+        "tok_done_mean_k": 2.5,
+        "cut_tot_pct": 29.2,
+        "cut_healthy_pct": 12.5,
+        "cut_loop_noans_pct": 6.2,
+        "cut_broken_with_ans_pct": 10.4,
+        "counts": {
+          "healthy": 6,
+          "loop_noans": 3,
+          "broken_with_ans": 5
+        }
+      },
+      "cuckoo": {
+        "n": 48,
+        "passed": 40,
+        "acc_pct": 83.33,
+        "loose_pct": null,
+        "closed_pct": 100.0,
+        "comp_mean_tok": 861.0,
+        "comp_mean_k": 0.86,
+        "cut_total_pct": 0.0,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 0.0,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 0,
+          "stall_has": 0
+        },
+        "guard_tasks": 1,
+        "detector_loops": 1
+      }
+    },
+    "GSM8K_200_32K": {
+      "16bit": {
+        "n": 200,
+        "total": 200,
+        "solved": 185,
+        "score_pct": 92.5,
+        "score_pct_exact": 92.5,
+        "n_closed": 198,
+        "tok_done_mean_k": 3.13,
+        "cut_tot_pct": 1.0,
+        "cut_healthy_pct": 0.5,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 0.5,
+        "counts": {
+          "healthy": 1,
+          "loop_noans": 0,
+          "broken_with_ans": 1
+        }
+      },
+      "4bit": {
+        "n": 200,
+        "total": 200,
+        "solved": 194,
+        "score_pct": 97.0,
+        "score_pct_exact": 97.0,
+        "n_closed": 200,
+        "tok_done_mean_k": 3.63,
+        "cut_tot_pct": 0.0,
+        "cut_healthy_pct": 0.0,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "loop_noans": 0,
+          "broken_with_ans": 0
+        }
+      },
+      "cuckoo": {
+        "n": 200,
+        "passed": 193,
+        "acc_pct": 96.5,
+        "loose_pct": null,
+        "closed_pct": 100.0,
+        "comp_mean_tok": 2448.0,
+        "comp_mean_k": 2.45,
+        "cut_total_pct": 0.0,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 0.0,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 0,
+          "stall_has": 0
+        },
+        "guard_tasks": 0,
+        "detector_loops": 7
+      }
+    },
+    "ARC_Challenge_200_32K": {
+      "16bit": {
+        "n": 200,
+        "total": 200,
+        "solved": 196,
+        "score_pct": 98.0,
+        "score_pct_exact": 98.0,
+        "n_closed": 200,
+        "tok_done_mean_k": 1.34,
+        "cut_tot_pct": 0.0,
+        "cut_healthy_pct": 0.0,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "loop_noans": 0,
+          "broken_with_ans": 0
+        }
+      },
+      "4bit": {
+        "n": 200,
+        "total": 200,
+        "solved": 193,
+        "score_pct": 96.5,
+        "score_pct_exact": 96.5,
+        "n_closed": 199,
+        "tok_done_mean_k": 1.95,
+        "cut_tot_pct": 0.5,
+        "cut_healthy_pct": 0.5,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 1,
+          "loop_noans": 0,
+          "broken_with_ans": 0
+        }
+      },
+      "cuckoo": {
+        "n": 200,
+        "passed": 194,
+        "acc_pct": 97.0,
+        "loose_pct": null,
+        "closed_pct": 100.0,
+        "comp_mean_tok": 900.1,
+        "comp_mean_k": 0.9,
+        "cut_total_pct": 0.0,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 0.0,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 0,
+          "stall_has": 0
+        },
+        "guard_tasks": 0,
+        "detector_loops": 0
+      }
+    },
+    "AIME_2026_30_32K": {
+      "16bit_480_rollouts": {
+        "n": 480,
+        "total": 480,
+        "solved": 317,
+        "score_pct": 66.0,
+        "score_pct_exact": 66.04,
+        "n_closed": 322,
+        "tok_done_mean_k": 21.63,
+        "cut_tot_pct": 32.9,
+        "cut_healthy_pct": 31.9,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 1.0,
+        "counts": {
+          "healthy": 153,
+          "loop_noans": 0,
+          "broken_with_ans": 5
+        }
+      },
+      "4bit": {
+        "n": 30,
+        "total": 30,
+        "solved": 19,
+        "score_pct": 63.3,
+        "score_pct_exact": 63.33,
+        "n_closed": 19,
+        "tok_done_mean_k": 22.51,
+        "cut_tot_pct": 36.7,
+        "cut_healthy_pct": 30.0,
+        "cut_loop_noans_pct": 6.7,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 9,
+          "loop_noans": 2,
+          "broken_with_ans": 0
+        }
+      },
+      "cuckoo": {
+        "n": 30,
+        "passed": 21,
+        "acc_pct": 70.0,
+        "loose_pct": null,
+        "closed_pct": 70.0,
+        "comp_mean_tok": 20402.0,
+        "comp_mean_k": 20.4,
+        "cut_total_pct": 30.0,
+        "cut_healthy_pct": 13.33,
+        "cut_stall_no_pct": 16.67,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 4,
+          "stall_no": 5,
+          "stall_has": 0
+        },
+        "guard_tasks": 5,
+        "detector_loops": 6
+      }
+    },
+    "AllenAI_IFBench_100_Paired_32K": {
+      "16bit": {
+        "n": 100,
+        "total": 100,
+        "solved": 64,
+        "score_pct": 64.0,
+        "score_pct_exact": 64.0,
+        "n_closed": 85,
+        "tok_done_mean_k": 7.14,
+        "cut_tot_pct": 15.0,
+        "cut_healthy_pct": 5.0,
+        "cut_loop_noans_pct": 10.0,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 5,
+          "loop_noans": 10,
+          "broken_with_ans": 0
+        }
+      },
+      "4bit": {
+        "n": 100,
+        "total": 100,
+        "solved": 65,
+        "score_pct": 65.0,
+        "score_pct_exact": 65.0,
+        "n_closed": 78,
+        "tok_done_mean_k": 7.03,
+        "cut_tot_pct": 22.0,
+        "cut_healthy_pct": 2.0,
+        "cut_loop_noans_pct": 20.0,
+        "cut_broken_with_ans_pct": 0.0,
+        "counts": {
+          "healthy": 2,
+          "loop_noans": 20,
+          "broken_with_ans": 0
+        }
+      },
+      "cuckoo": {
+        "n": 100,
+        "passed": 63,
+        "acc_pct": 63.0,
+        "loose_pct": 64.0,
+        "closed_pct": 95.0,
+        "comp_mean_tok": 5799.2,
+        "comp_mean_k": 5.8,
+        "cut_total_pct": 5.0,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 5.0,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 5,
+          "stall_has": 0
+        },
+        "guard_tasks": 14,
+        "detector_loops": 24
+      }
+    },
+    "Combined_530_32K": {
+      "n": 530,
+      "passed": 471,
+      "acc_pct": 88.87,
+      "cut_total_pct": 2.64,
+      "cut_healthy_pct": 0.75,
+      "cut_stall_no_pct": 1.89,
+      "cut_stall_has_pct": 0.0
+    },
+    "AllenAI_IFBench_300_32K": {
+      "official_16bit_card_pct": 64.5,
+      "cuckoo": {
+        "n": 300,
+        "passed": 180,
+        "acc_pct": 60.0,
+        "loose_pct": 63.0,
+        "closed_pct": 97.67,
+        "comp_mean_tok": 6308.6,
+        "comp_mean_k": 6.31,
+        "cut_total_pct": 2.33,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 2.33,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 7,
+          "stall_has": 0
+        },
+        "guard_tasks": 51,
+        "detector_loops": 93
+      }
+    },
+    "AIME_2026_30_80K": {
+      "16bit_480_rollouts": {
+        "n": 480,
+        "solved": 424,
+        "score_pct": 88.33,
+        "tok_done_mean_k": 29.68,
+        "cut_tot_pct": 3.54,
+        "cut_healthy_pct": 3.54,
+        "cut_loop_noans_pct": 0.0,
+        "cut_broken_with_ans_pct": 0.0
+      },
+      "4bit": {
+        "n": 30,
+        "passed": 21,
+        "acc_pct": 70.0,
+        "loose_pct": null,
+        "closed_pct": 86.67,
+        "comp_mean_tok": 31457.5,
+        "comp_mean_k": 31.46,
+        "cut_total_pct": 13.33,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 13.33,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 4,
+          "stall_has": 0
+        },
+        "guard_tasks": 0,
+        "detector_loops": 10
+      },
+      "cuckoo": {
+        "n": 30,
+        "passed": 25,
+        "acc_pct": 83.33,
+        "loose_pct": null,
+        "closed_pct": 96.67,
+        "comp_mean_tok": 26694.1,
+        "comp_mean_k": 26.69,
+        "cut_total_pct": 3.33,
+        "cut_healthy_pct": 0.0,
+        "cut_stall_no_pct": 3.33,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 0,
+          "stall_no": 1,
+          "stall_has": 0
+        },
+        "guard_tasks": 4,
+        "detector_loops": 2
+      }
+    },
+    "LongBench_v2_85_of_100_32K": {
+      "official_16bit_card_pct": 55.0,
+      "cuckoo": {
+        "n": 85,
+        "passed": 57,
+        "acc_pct": 67.06,
+        "loose_pct": null,
+        "closed_pct": 94.12,
+        "comp_mean_tok": 4369.3,
+        "comp_mean_k": 4.37,
+        "cut_total_pct": 5.88,
+        "cut_healthy_pct": 4.71,
+        "cut_stall_no_pct": 1.18,
+        "cut_stall_has_pct": 0.0,
+        "counts": {
+          "healthy": 4,
+          "stall_no": 1,
+          "stall_has": 0
+        },
+        "guard_tasks": 3,
+        "detector_loops": 16,
+        "buckets": {
+          "B1_LT64K": {
+            "done": 31,
+            "total": 31,
+            "passed": 25,
+            "acc_pct": 80.65
+          },
+          "B2_64K_128K": {
+            "done": 39,
+            "total": 39,
+            "passed": 20,
+            "acc_pct": 51.28
+          },
+          "B3_128K_194K": {
+            "done": 15,
+            "total": 30,
+            "passed": 12,
+            "acc_pct": 80.0
+          }
+        }
+      }
+    }
+  },
+  "niah_32k_131k_260k_t4_fp16kv": [
+    {
+      "file": "9b_NIAH_131K_greedy.jsonl",
+      "prompt_tokens": 130984,
+      "gen_tokens": 799,
+      "closed": true,
+      "pass": true,
+      "A": true,
+      "B": true,
+      "SUM": true,
+      "prefill_ms": 2657127.732,
+      "decode_tok_s": 0.995
+    },
+    {
+      "file": "9b_NIAH_131K_passport.jsonl",
+      "prompt_tokens": 130984,
+      "gen_tokens": 1024,
+      "closed": false,
+      "pass": true,
+      "A": true,
+      "B": true,
+      "SUM": true,
+      "prefill_ms": 2655865.06,
+      "decode_tok_s": 0.997
+    },
+    {
+      "file": "9b_NIAH_260K_greedy.jsonl",
+      "prompt_tokens": 259927,
+      "gen_tokens": 893,
+      "closed": true,
+      "pass": true,
+      "A": true,
+      "B": true,
+      "SUM": true,
+      "prefill_ms": 9558680.775,
+      "decode_tok_s": 0.201
+    },
+    {
+      "file": "9b_NIAH_260K_passport.jsonl",
+      "prompt_tokens": 259927,
+      "gen_tokens": 1024,
+      "closed": true,
+      "pass": false,
+      "A": true,
+      "B": false,
+      "SUM": false,
+      "prefill_ms": 9558368.392,
+      "decode_tok_s": 0.248
+    },
+    {
+      "file": "9b_NIAH_32K_greedy.jsonl",
+      "prompt_tokens": 32625,
+      "gen_tokens": 686,
+      "closed": true,
+      "pass": true,
+      "A": true,
+      "B": true,
+      "SUM": true,
+      "prefill_ms": 207040.832,
+      "decode_tok_s": 3.6
+    },
+    {
+      "file": "9b_NIAH_32K_passport.jsonl",
+      "prompt_tokens": 32625,
+      "gen_tokens": 1024,
+      "closed": false,
+      "pass": true,
+      "A": true,
+      "B": true,
+      "SUM": true,
+      "prefill_ms": 212229.948,
+      "decode_tok_s": 3.588
+    }
+  ]
+}

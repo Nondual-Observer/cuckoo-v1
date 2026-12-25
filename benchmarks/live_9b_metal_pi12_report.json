@@ -1,0 +1,188 @@
+{
+  "base_url": "http://127.0.0.1:18080",
+  "total": 12,
+  "passed": 12,
+  "memory_passport": {
+    "model_path": "qwen35-9b-cuckoo-v2_1-sgne-s4.sph",
+    "arch": "qwen35_hybrid",
+    "backend": "metal",
+    "max_seq": 262144,
+    "residency_tier": 2,
+    "gpu_layers": 32,
+    "total_layers": 32,
+    "unified_memory": true,
+    "host_embed": true,
+    "mtp_active": false,
+    "sphota_active": true,
+    "prefix_checkpoint_enabled": true,
+    "kv_codec_requested": "turbo",
+    "kv_k_codec": "split_q4_rope",
+    "kv_v_codec": "q4_nope",
+    "kv_rope_codec": "fp16",
+    "file_size_bytes": 5606268160,
+    "file_size_gb": 5.606,
+    "vram_weights_bytes": 4923980352,
+    "vram_state_bytes": 3251384320,
+    "vram_scratch_bytes": 31392228,
+    "spec_vram_bytes": 2578432,
+    "checkpoint_vram_bytes": 54263808,
+    "kv_bytes_allocated": 3139698688,
+    "kv_bytes_compressed": 3087007744,
+    "kv_bytes_fp16_reference": 8589934592,
+    "kv_bytes_fp32_baseline": 17179869184,
+    "kv_compression_ratio_vs_fp16": 2.783,
+    "weights_vram_gb": 4.924,
+    "state_vram_gb": 3.251,
+    "kv_cache_gb": 3.087,
+    "fp16_kv_reference_gb": 8.59,
+    "kv_savings_vs_fp16_gb": 5.503,
+    "scratch_vram_gb": 0.031,
+    "spec_vram_gb": 0.003,
+    "checkpoint_vram_gb": 0.054,
+    "measured_vram_gb": 8.264,
+    "runtime_overhead_gb": 0.25,
+    "min_vram_gb": 8.51,
+    "min_unified_gb": 9.22,
+    "vram_total_device_gb": 22.91,
+    "slot_breakdown_gb": {
+      "deltanet_conv": 0.0024,
+      "deltanet_s": 0.0503,
+      "gqa_k": 1.9462,
+      "gqa_v": 1.1409
+    }
+  },
+  "scenarios": [
+    {
+      "scenario": "01_endpoints_and_memory_passport",
+      "passed": true,
+      "model": "Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo-v2.1",
+      "backend": "metal",
+      "max_seq": 262144,
+      "kv_codec": "split_q4_rope/q4_nope",
+      "kv_cache_gb": 3.087,
+      "min_vram_gb": 8.51
+    },
+    {
+      "scenario": "02_pi_read_tool_json",
+      "passed": true,
+      "sec": 10.56,
+      "finish_reason": "tool_calls",
+      "tool": {
+        "name": "read",
+        "arguments": "{\"path\": \"/app/calc.py\", \"offset\": 1, \"limit\": 20}"
+      },
+      "usage": {
+        "prompt_tokens": 672,
+        "completion_tokens": 127,
+        "total_tokens": 799,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "scenario": "03_pi_bash_tool_sse_stream",
+      "passed": true,
+      "sec": 6.24,
+      "chunks": 38,
+      "finish_reason": "tool_calls",
+      "tool": {
+        "name": "bash",
+        "arguments": "{\"command\": \"pytest -q /app/test_calc.py\"}"
+      },
+      "usage": {
+        "prompt_tokens": 671,
+        "completion_tokens": 68,
+        "total_tokens": 739,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "scenario": "04_pi_multistep_read_edit_bash_and_prefix_cache",
+      "passed": true,
+      "sec": 22.18,
+      "steps": [
+        "read",
+        "edit",
+        "bash",
+        "final(stop)"
+      ],
+      "prefix_cache_hits": 3,
+      "final_file": "def multiply(a, b):\n    return a * b"
+    },
+    {
+      "scenario": "05_pi_error_retry_recovery",
+      "passed": true,
+      "sec": 35.77,
+      "retry_tool": {
+        "name": "read",
+        "arguments": "{\"path\": \"/app/config.yml\"}"
+      },
+      "final_answer_head": "The port number is **9091**.\n\nNote: The file was found at `/app/config.yml` rather than `/app/config.yaml`."
+    },
+    {
+      "scenario": "06_pi_parallel_tool_calls",
+      "passed": true,
+      "sec": 16.91,
+      "parallel_calls": 2,
+      "final_answer_head": "The two files contain:\n- `/app/a.txt`: 17\n- `/app/b.txt`: 25\n\nSum: 17 + 25 = **42**"
+    },
+    {
+      "scenario": "07_tool_choice_none",
+      "passed": true,
+      "sec": 0.62,
+      "content": "42"
+    },
+    {
+      "scenario": "08_tool_choice_required",
+      "passed": true,
+      "sec": 11.21,
+      "tool": {
+        "name": "bash",
+        "arguments": "{\"command\": \"pwd\"}"
+      }
+    },
+    {
+      "scenario": "09_tool_choice_named_grep",
+      "passed": true,
+      "sec": 33.4,
+      "tool": {
+        "name": "grep",
+        "arguments": "{\"pattern\": \"TODO\", \"path\": \"/app\"}"
+      }
+    },
+    {
+      "scenario": "10_harbor_probe_chat_reasoning_split",
+      "passed": true,
+      "sec": 11.37,
+      "reasoning_chars": 412,
+      "content_chars": 452,
+      "keys": [
+        "analysis",
+        "commands",
+        "plan",
+        "task_complete"
+      ]
+    },
+    {
+      "scenario": "11_sampling_stop_length_and_determinism",
+      "passed": true,
+      "sec": 5.41,
+      "len_finish": "length",
+      "len_toks": 16,
+      "stop_text": "ALPHA BETA ",
+      "deterministic_match": true
+    },
+    {
+      "scenario": "12_client_disconnect_abort_and_clean_recovery",
+      "passed": true,
+      "sec": 1.47,
+      "aborted_after_chunks": 6,
+      "aborted_metric": 1,
+      "in_flight_after": 0,
+      "recovery_reply": "OK_CLEAN"
+    }
+  ]
+}

@@ -1,4 +1,7 @@
 __pycache__/
 *.pyc
 .DS_Store
+._*
+weights/
 *.sph
+tokenizer.json

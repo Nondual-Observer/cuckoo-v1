@@ -1,0 +1,40 @@
+{
+  "source_model": "Qwen/Qwen3.5-9B",
+  "release_variant": "qwen35-9b-cuckoo-v4-sgne-s4",
+  "sgne_surgery": "V32_SGNE_S4_BIVECTOR_KAPPA1 (114 units, L28..L31 mlp.down_proj, kappa=1.000000)",
+  "provenance_note": "Materialized for Wave 1 Cuckoo v4 release because upstream Qwen/Qwen3.5-9B HF repo omits generation_config.json (HTTP 404). Thinking default uses the verified Cuckoo v1.2 S4 operating point (T=0.60, pp=0.75); upstream factory and non-thinking defaults are preserved verbatim below.",
+  "bos_token_id": 248044,
+  "pad_token_id": 248044,
+  "eos_token_id": [
+    248044,
+    248046
+  ],
+  "think_open_token_id": 248068,
+  "think_close_token_id": 248069,
+  "do_sample": true,
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "top_k": 20,
+  "presence_penalty": 0.75,
+  "repetition_penalty": 1.0,
+  "max_new_tokens": 32768,
+  "pp_reset_on_think": true,
+  "no_think_default": {
+    "do_sample": true,
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20,
+    "presence_penalty": 1.5,
+    "repetition_penalty": 1.0
+  },
+  "upstream_factory_default": {
+    "do_sample": true,
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "presence_penalty": 1.5,
+    "repetition_penalty": 1.0,
+    "max_new_tokens": 32768
+  },
+  "transformers_version": "4.57.0"
+}

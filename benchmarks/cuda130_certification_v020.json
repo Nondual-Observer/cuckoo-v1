@@ -1,0 +1,59 @@
+{
+  "release": "v0.2.0",
+  "platform": "colab_tesla_t4_linux_x86_64",
+  "gpu": "Tesla T4, 580.82.07",
+  "cuda_toolkit_used": "cuda-13.0-static-cudart",
+  "nvcc_version": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0",
+  "cuda_sm_arches": [
+    "sm_75",
+    "sm_80",
+    "sm_86",
+    "sm_89",
+    "sm_90"
+  ],
+  "ctest_passed": [
+    "c11_abi",
+    "p6b_llm_moe_gate",
+    "p6c_audio_turbo_gate",
+    "cuckoo_llm_cli"
+  ],
+  "sanitizers": {
+    "test_p6b_llm_moe_gate:memcheck": {
+      "sec": 3.75,
+      "summary": "========= ERROR SUMMARY: 0 errors"
+    },
+    "test_p6b_llm_moe_gate:synccheck": {
+      "sec": 1.96,
+      "summary": "========= ERROR SUMMARY: 0 errors"
+    },
+    "test_p6b_llm_moe_gate:racecheck": {
+      "sec": 286.34,
+      "summary": "========= RACECHECK SUMMARY: 1 hazard displayed (1 error, 0 warnings)",
+      "verbatim_raw_tail": [
+        "========= COMPUTE-SANITIZER",
+        "========= Internal Sanitizer Error: Detected a failure to track a kernel launch. Future records might be incomplete",
+        "=== P6b LLM & MoE Fast Finish Gate Summary: PASSED=6 SKIPPED=0 FAILED=0 ===",
+        "========= RACECHECK SUMMARY: 1 hazard displayed (1 error, 0 warnings)"
+      ],
+      "note": "0 kernel race warnings and 6/6 P6b gate groups passed; the 1 reported error is an internal compute-sanitizer launch-tracking error on Tesla T4."
+    }
+  },
+  "wall_sec": 495.32,
+  "artifacts": {
+    "cuda": {
+      "filename": "cuckoo-engine-bin-linux-x86_64-cuda.tar.gz",
+      "bytes": 18471570,
+      "sha256": "eccbecb4ff6ff6548b0d71b520a37685b1f129a9adb75b4091cd9a2125bb72f1"
+    },
+    "cpu": {
+      "filename": "cuckoo-engine-bin-linux-x86_64-cpu.tar.gz",
+      "bytes": 1424351,
+      "sha256": "dc050ce16d0e6fd337d892189531891cdc4d9ccea11b1007874d6d9e2e8f2ad1"
+    },
+    "metal": {
+      "filename": "cuckoo-engine-bin-macos-arm64-metal.tar.gz",
+      "bytes": 1435129,
+      "sha256": "1c1c7377cf56f50592127aeb9a134c388b0772a2a8d71a531320404109aa7a72"
+    }
+  }
+}

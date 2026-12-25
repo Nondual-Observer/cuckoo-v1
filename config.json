@@ -1,0 +1,44 @@
+{
+  "model_family": "qwen35-dot-cuckoo",
+  "base_model": "Qwen/Qwen3.5-9B",
+  "modality": "text-only",
+  "format": "SPH4F64",
+  "format_version": 4,
+  "model": {
+    "name": "qwen35-9b-cuckoo-v2_1-sgne-s4",
+    "file": "qwen35-9b-cuckoo-v2_1-sgne-s4.sph",
+    "quantization": "data-free 4-bit spherical weights + 8-bit/6-bit critical projections + FP32 GatedDeltaNet gates + 114 norm-preserving upper-layer rotations + embedded 15-tensor MTP draft",
+    "bytes": 5606268160,
+    "size_gb": 5.6063,
+    "sha256": "e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863",
+    "tensors": 442,
+    "has_mtp": true,
+    "data_free": true,
+    "runtime": "cuckoo-runtime v0.2.0",
+    "recommended_use": "NVIDIA CUDA 13.0, Apple Silicon Metal, and x86_64/ARM64 CPU inference with 262K 4-bit spherical KV cache and OpenAI tool calling"
+  },
+  "runtime_defaults": {
+    "max_context": 262144,
+    "kv_cache": "4-bit spherical KV cache (turbo, 3.09 GB at 262,144 tokens) or FP16 (8.59 GB)",
+    "recurrent_state": "FP32 (24 GatedDeltaNet linear-attention layers, fixed state + MTP rollback)",
+    "unified_thinking_profile": {
+      "enable_thinking": true,
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.75,
+      "repetition_penalty": 1.0,
+      "penalty_last_n": "unbounded",
+      "max_new_tokens": 32768,
+      "seed": 42
+    },
+    "no_think_sampling": {
+      "enable_thinking": false,
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "presence_penalty": 1.5
+    }
+  }
+}

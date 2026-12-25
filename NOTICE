@@ -1,14 +1,15 @@
 NOTICE
 ======
 
-This repository contains software and/or derivative artifacts (Cuckoo v1 engine & Qwen3.5-9B .sph weights) intended for use with or
-derived from `Qwen/Qwen3.5-9B` (Copyright Alibaba Cloud / Qwen Team), originally distributed under the Apache License, Version 2.0
-(https://huggingface.co/Qwen/Qwen3.5-9B).
+This repository contains Cuckoo Runtime wrappers, documentation, and verification tools
+for running derivative 4-bit compressed weights (`qwen35-9b-cuckoo-v2_1-sgne-s4.sph`) derived from
+`Qwen/Qwen3.5-9B` (Copyright Alibaba Cloud / Qwen Team), originally distributed under the
+Apache License, Version 2.0 (https://huggingface.co/Qwen/Qwen3.5-9B).
 
 - Verbatim upstream Apache License, Version 2.0 text: `THIRD_PARTY_LICENSES/APACHE-2.0-UPSTREAM.txt`.
 - Unmodified upstream components remain subject to their original Apache License, Version 2.0;
   nothing in `LICENSE` revokes or limits the Apache-2.0 grants applicable to the unmodified upstream Work.
-- Licensor's original code, modifications, custom `.sph` container format, compression methods,
-  inference engines, and the derivative work as a whole are governed by the Cuckoo Non-Commercial
-  Research License v1.0 (`LICENSE`).
+- Licensor's original code, modifications, custom binary `.sph` container format, compression methods,
+  norm-preserving weight rotations, inference runtime, and the derivative work as a whole are governed by the
+  Cuckoo Non-Commercial Research License v1.0 (`LICENSE`).
   No patent license under Licensor's patents or patent applications is granted for commercial use.
