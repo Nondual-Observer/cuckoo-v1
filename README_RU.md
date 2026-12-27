@@ -77,9 +77,9 @@
 | :--- | :--- | ---: | :--- |
 | `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` | Единый контейнер Cuckoo 4-8-6 (4,88 bpw) + встроенный 15-тензорный MTP + 114 поворотов (CUDA, Metal, CPU) | 5,61 ГБ (5 606 268 160 Б) | `e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863` |
 | `tokenizer.json` | Стандартный BPE словарь Qwen3.5-9B | 12,81 МБ (12 807 982 Б) | `5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42` |
-| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Готовый SDK Linux x86_64, CUDA 13.0 static (T4, A100, L4, H100) | 33,09 МБ (33 091 219 Б) | `ff58e1546edfa3caf9c5599f3046673142eeca9ff9d5a326a7296403d05a10fb` |
+| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Готовый SDK Linux x86_64, CUDA 13.0 static (T4, A100, L4, H100) | 33,00 МБ (32 997 376 Б) | `2220fb050e466f4ebfc1214799458daa9bd6b4a80b94d1af9d469e744f17c416` |
 | [cuckoo-engine-bin-macos-arm64-metal.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-macos-arm64-metal.tar.gz) | Готовый SDK macOS arm64, Apple Metal и NEON CPU | 1,62 МБ (1 615 090 Б) | `5cfd204e72467f1a56599830b8bb758d53396dd0e04da5797a17b9f1b1df5400` |
-| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Готовый SDK Linux x86_64 CPU (AVX-512 VNNI, AVX2, скалярный путь) | 1,56 МБ (1 555 174 Б) | `219daf3da5f44d9e38ea21aa5b32717ea51c15d3e05191677ba797feb3582c7d` |
+| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Готовый SDK Linux x86_64 CPU (AVX-512 VNNI, AVX2, скалярный путь) | 1,46 МБ (1 464 237 Б) | `0e974ac60074b827dae73b6e7e0115cc5221338a75bab0af5b44dcb20c2757bb` |
 
 ## Быстрый старт (CLI, Python и OpenAI HTTP-сервер)
 
