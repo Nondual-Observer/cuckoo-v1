@@ -26,7 +26,7 @@
 #   CUCKOO_TOKENIZER_FILE   Tokenizer filename in repo or local path (default: tokenizer.json)
 #   CUCKOO_TOKENIZER_REPO   Fallback HF repo for tokenizer.json if absent in CUCKOO_MODEL
 #   CUCKOO_REVISION         HF commit SHA/branch to pin (default: repo HEAD)
-#   CUCKOO_RUNTIME_VERSION  cuckoo-runtime GitHub release tag (default: v0.2.0)
+#   CUCKOO_RUNTIME_VERSION  cuckoo-runtime GitHub release tag (default: v0.2.3)
 #   CUCKOO_RUNTIME_REPO     GitHub repo hosting prebuilt runtime tarballs (default: Nondual-Observer/cuckoo-runtime)
 #   CUCKOO_RUNTIME_ASSET    Override release tarball filename (auto-detected by OS/arch/GPU)
 #   CUCKOO_RUNTIME_SHA256   Optional explicit expected SHA-256 (overrides built-in / release SHA256SUMS)
@@ -69,7 +69,7 @@ SPHOTA_MODE="${CUCKOO_SPHOTA:-auto}"
 LOOP_GUARD="${CUCKOO_LOOP_GUARD:-active}"
 MODEL_DIR="${MODEL_DIR:-/tmp/cuckoo-models}"
 RUNTIME_DIR="${CUCKOO_RUNTIME_DIR:-/tmp/cuckoo-runtime}"
-RUNTIME_VER="${CUCKOO_RUNTIME_VERSION:-v0.2.0}"
+RUNTIME_VER="${CUCKOO_RUNTIME_VERSION:-v0.2.3}"
 RUNTIME_REPO="${CUCKOO_RUNTIME_REPO:-Nondual-Observer/cuckoo-runtime}"
 
 # SERVE_EXPOSED=1 (harbor-hf-jobs in-sandbox agents such as Pi 1.10.0):
@@ -102,6 +102,8 @@ sha256_file() {
 # Known pinned SHA-256 digests for official `Nondual-Observer/cuckoo-runtime` release tarballs
 pinned_runtime_sha256() {
   case "${RUNTIME_VER}:$1" in
+    v0.2.3:cuckoo-engine-bin-macos-arm64-metal.tar.gz)
+      echo "5cfd204e72467f1a56599830b8bb758d53396dd0e04da5797a17b9f1b1df5400" ;;
     v0.2.0:cuckoo-engine-bin-linux-x86_64-cuda.tar.gz)
       echo "eccbecb4ff6ff6548b0d71b520a37685b1f129a9adb75b4091cd9a2125bb72f1" ;;
     v0.2.0:cuckoo-engine-bin-linux-x86_64-cpu.tar.gz)

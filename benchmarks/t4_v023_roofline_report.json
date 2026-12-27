@@ -1,0 +1,375 @@
+{
+  "release": "v0.2.3",
+  "commit": "6ccfdc681a31541c0ee778e9cc40b616df6f65b6",
+  "hardware": "NVIDIA Tesla T4 (16 GB VRAM, 320 GB/s peak DRAM bandwidth, sm_75, CUDA 13.0)",
+  "models": {
+    "qwen35_4b": {
+      "canonical_scheme": "Cuckoo 4-8-4 (4.7 bpw)",
+      "exact_bpw": 4.71,
+      "container_file": "qwen35-4b-cuckoo-v2-s63.sph",
+      "size_gb": 2.55,
+      "runs": {
+        "4B_K1_auto1sl": {
+          "prefill_tok_s": 1132.26,
+          "decode_tok_s": 83.94,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 1.8824,
+          "sha12": "62b93009473a"
+        },
+        "4B_K2_auto1sl": {
+          "prefill_tok_s": 1123.35,
+          "decode_tok_s": 91.56,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 2.7609,
+          "sha12": "62b93009473a"
+        },
+        "4B_K3_auto1sl": {
+          "prefill_tok_s": 1112.11,
+          "decode_tok_s": 78.59,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 3.2564,
+          "sha12": "62b93009473a"
+        },
+        "4B_M1_2sl": {
+          "prefill_tok_s": 1222.54,
+          "decode_tok_s": 37.82,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "62b93009473a"
+        },
+        "4B_M1_auto1sl": {
+          "prefill_tok_s": 1296.7,
+          "decode_tok_s": 58.29,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "62b93009473a"
+        },
+        "4B_M1_b1": {
+          "prefill_tok_s": 1263.69,
+          "decode_tok_s": 53.15,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "62b93009473a"
+        },
+        "4B_M1_strict": {
+          "prefill_tok_s": 68.53,
+          "decode_tok_s": 17.87,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "62b93009473a"
+        },
+        "4B_code_K1": {
+          "prefill_tok_s": 1003.84,
+          "decode_tok_s": 79.25,
+          "prompt_tokens": 393,
+          "gen_tokens": 128,
+          "tau": 1.7639,
+          "sha12": "dec5bfd6065d"
+        },
+        "4B_code_K2": {
+          "prefill_tok_s": 980.05,
+          "decode_tok_s": 79.17,
+          "prompt_tokens": 393,
+          "gen_tokens": 128,
+          "tau": 2.3962,
+          "sha12": "dec5bfd6065d"
+        },
+        "4B_code_M1": {
+          "prefill_tok_s": 1088.99,
+          "decode_tok_s": 56.41,
+          "prompt_tokens": 393,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "dec5bfd6065d"
+        },
+        "4B_pf4K_cublas": {
+          "prefill_tok_s": 1053.02,
+          "decode_tok_s": 44.45,
+          "prompt_tokens": 3730,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        },
+        "4B_pf4K_nocublas": {
+          "prefill_tok_s": 1069.84,
+          "decode_tok_s": 44.31,
+          "prompt_tokens": 3730,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        },
+        "4B_pf4K_wyfp32": {
+          "prefill_tok_s": 964.03,
+          "decode_tok_s": 43.53,
+          "prompt_tokens": 3730,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        },
+        "4B_pf512_cublas": {
+          "prefill_tok_s": 1222.62,
+          "decode_tok_s": 55.51,
+          "prompt_tokens": 475,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        }
+      },
+      "effective_bw_gb_s": {
+        "m1_decode": 148.6,
+        "mtp_k1_decode": 214.0,
+        "mtp_k2_decode": 233.5
+      },
+      "wy_4195x128": {
+        "turbo": {
+          "prefill_tok_s": 1053.87,
+          "decode_tok_s": 44.73,
+          "prompt_tokens": 4195,
+          "gen_tokens": 128,
+          "sha12": "9c3cf6b15568"
+        },
+        "wyfp32": {
+          "prefill_tok_s": 977.82,
+          "decode_tok_s": 44.32,
+          "prompt_tokens": 4195,
+          "gen_tokens": 128,
+          "sha12": "9c3cf6b15568"
+        }
+      },
+      "parity_summary": "128/128 bit-exact to strict FP32 inside .sph across M=1 auto1sl, K=1, K=2, K=3, and 4195x128 WY (sha12=62b93009473a / 9c3cf6b15568)"
+    },
+    "qwen35_9b": {
+      "canonical_scheme": "Cuckoo 4-8-6 (4.9 bpw)",
+      "exact_bpw": 4.88,
+      "container_file": "qwen35-9b-cuckoo-v2_1-sgne-s4.sph",
+      "size_gb": 5.61,
+      "runs": {
+        "9B_K1_auto1sl": {
+          "prefill_tok_s": 560.86,
+          "decode_tok_s": 52.09,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 1.8406,
+          "sha12": "0bac87b903b3"
+        },
+        "9B_K2_auto1sl": {
+          "prefill_tok_s": 547.49,
+          "decode_tok_s": 53.38,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 2.54,
+          "sha12": "0bac87b903b3"
+        },
+        "9B_K3_auto1sl": {
+          "prefill_tok_s": 614.88,
+          "decode_tok_s": 44.97,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 3.0233,
+          "sha12": "0bac87b903b3"
+        },
+        "9B_M1_2sl": {
+          "prefill_tok_s": 616.93,
+          "decode_tok_s": 22.38,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "890f33c443b6"
+        },
+        "9B_M1_auto1sl": {
+          "prefill_tok_s": 699.86,
+          "decode_tok_s": 33.31,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "0bac87b903b3"
+        },
+        "9B_M1_b1": {
+          "prefill_tok_s": 634.44,
+          "decode_tok_s": 29.91,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "4fc801a47e70"
+        },
+        "9B_M1_strict": {
+          "prefill_tok_s": 35.65,
+          "decode_tok_s": 9.26,
+          "prompt_tokens": 475,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "4fc801a47e70"
+        },
+        "9B_code_K1": {
+          "prefill_tok_s": 493.58,
+          "decode_tok_s": 52.77,
+          "prompt_tokens": 393,
+          "gen_tokens": 128,
+          "tau": 1.8143,
+          "sha12": "e7348b6c6204"
+        },
+        "9B_code_K2": {
+          "prefill_tok_s": 519.83,
+          "decode_tok_s": 52.23,
+          "prompt_tokens": 393,
+          "gen_tokens": 128,
+          "tau": 2.4423,
+          "sha12": "e7348b6c6204"
+        },
+        "9B_code_M1": {
+          "prefill_tok_s": 544.71,
+          "decode_tok_s": 34.09,
+          "prompt_tokens": 393,
+          "gen_tokens": 128,
+          "tau": 0.0,
+          "sha12": "e7348b6c6204"
+        },
+        "9B_pf4K_cublas": {
+          "prefill_tok_s": 719.3,
+          "decode_tok_s": 29.35,
+          "prompt_tokens": 3730,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        },
+        "9B_pf4K_nocublas": {
+          "prefill_tok_s": 734.44,
+          "decode_tok_s": 29.24,
+          "prompt_tokens": 3730,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        },
+        "9B_pf4K_wyfp32": {
+          "prefill_tok_s": 681.26,
+          "decode_tok_s": 29.11,
+          "prompt_tokens": 3730,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        },
+        "9B_pf512_cublas": {
+          "prefill_tok_s": 633.27,
+          "decode_tok_s": 33.54,
+          "prompt_tokens": 475,
+          "gen_tokens": 16,
+          "tau": 0.0,
+          "sha12": "3aeaf20ec422"
+        }
+      },
+      "effective_bw_gb_s": {
+        "m1_decode": 186.9,
+        "mtp_k1_decode": 292.2,
+        "mtp_k2_decode": 299.5
+      },
+      "wy_4195x128": {
+        "turbo": {
+          "prefill_tok_s": 717.2,
+          "decode_tok_s": 29.11,
+          "prompt_tokens": 4195,
+          "gen_tokens": 128,
+          "sha12": "0bac87b903b3"
+        },
+        "wyfp32": {
+          "prefill_tok_s": 679.92,
+          "decode_tok_s": 28.91,
+          "prompt_tokens": 4195,
+          "gen_tokens": 128,
+          "sha12": "0bac87b903b3"
+        }
+      },
+      "parity_summary": "M=1 B1 (29.91 tok/s) is 128/128 bit-exact to strict FP32 (sha12=4fc801a47e70); K=1/K=2/K=3 are 128/128 bit-exact to M=1 auto1sl (sha12=0bac87b903b3); 4195x128 WY turbo is 128/128 bit-exact to WY FP32. M=1 auto1sl diverges from strict FP32 at token position 32 due to FP16 accumulation ordering."
+    }
+  },
+  "parity_pairs_r3": {
+    "4B_4096x128_turbo_vs_wyfp32": {
+      "pos": -1,
+      "exact": true,
+      "len": 128
+    },
+    "9B_4096x128_turbo_vs_wyfp32": {
+      "pos": -1,
+      "exact": true,
+      "len": 128
+    },
+    "4B_M1_auto1sl_vs_strict": {
+      "pos": -1,
+      "exact": true,
+      "len": 128
+    },
+    "9B_M1_auto1sl_vs_strict": {
+      "pos": 32,
+      "a": 1651,
+      "b": 393,
+      "len_a": 128,
+      "len_b": 128
+    },
+    "9B_M1_b1_vs_strict": {
+      "pos": -1,
+      "exact": true,
+      "len": 128
+    }
+  },
+  "llamacpp_q4_k_m_t4_reference": {
+    "build": "llama.cpp b13723 (CUDA 12.8 on Tesla T4)",
+    "qwen35_4b_q4_k_m": [
+      {
+        "n_prompt": 512,
+        "n_gen": 0,
+        "avg_ts": 1608.1,
+        "stddev_ts": 319.32,
+        "model_size_gb": 2.73,
+        "gpu_info": "Tesla T4"
+      },
+      {
+        "n_prompt": 4096,
+        "n_gen": 0,
+        "avg_ts": 1729.26,
+        "stddev_ts": 8.71,
+        "model_size_gb": 2.73,
+        "gpu_info": "Tesla T4"
+      },
+      {
+        "n_prompt": 0,
+        "n_gen": 128,
+        "avg_ts": 55.5,
+        "stddev_ts": 0.56,
+        "model_size_gb": 2.73,
+        "gpu_info": "Tesla T4"
+      }
+    ],
+    "qwen35_9b_q4_k_m": [
+      {
+        "n_prompt": 512,
+        "n_gen": 0,
+        "avg_ts": 1055.09,
+        "stddev_ts": 2.29,
+        "model_size_gb": 5.67,
+        "gpu_info": "Tesla T4"
+      },
+      {
+        "n_prompt": 4096,
+        "n_gen": 0,
+        "avg_ts": 1021.22,
+        "stddev_ts": 8.69,
+        "model_size_gb": 5.67,
+        "gpu_info": "Tesla T4"
+      },
+      {
+        "n_prompt": 0,
+        "n_gen": 128,
+        "avg_ts": 28.62,
+        "stddev_ts": 0.22,
+        "model_size_gb": 5.67,
+        "gpu_info": "Tesla T4"
+      }
+    ]
+  }
+}

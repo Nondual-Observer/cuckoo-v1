@@ -614,9 +614,17 @@ sph_status_t sph_runtime_get_gpu_residency_v12(
 #define SPH_SPEC_OPT_V12B_FORCE_MTP_CPU    (1U << 0) /* Keep MTP weights/KV on CPU even on FULL GPU */
 #define SPH_SPEC_OPT_V12B_MTP_GREEDY_DRAFT (1U << 1) /* Force argmax Dirac-delta MTP drafts at T > 0 */
 #define SPH_SPEC_OPT_V12B_ADAPTIVE_DRAFT   (1U << 2) /* Throughput-guided adaptive draft depth K in [0..K_max] */
-#define SPH_SPEC_OPT_V12B_VALID_MASK       (SPH_SPEC_OPT_V12B_FORCE_MTP_CPU | \
+#define SPH_SPEC_OPT_V12B_MTP_CAP_1        (1U << 3) /* Cap MTP draft depth K_mtp <= 1 while Sphota uses full max_draft_len */
+#define SPH_SPEC_OPT_V12B_MTP_CAP_2        (1U << 4) /* Cap MTP draft depth K_mtp <= 2 while Sphota uses full max_draft_len */
+#define SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N2 (1U << 5) /* Opt-in Edit-Copy: allow Sphota n=2..3 matches strictly inside prompt span */
+#define SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N3 (1U << 6) /* Opt-in Edit-Copy: allow Sphota n=3 matches strictly inside prompt span */
+#define SPH_SPEC_OPT_V12B_VALID_MASK       (SPH_SPEC_OPT_V12B_FORCE_MTP_CPU |    \
                                             SPH_SPEC_OPT_V12B_MTP_GREEDY_DRAFT | \
-                                            SPH_SPEC_OPT_V12B_ADAPTIVE_DRAFT)
+                                            SPH_SPEC_OPT_V12B_ADAPTIVE_DRAFT |   \
+                                            SPH_SPEC_OPT_V12B_MTP_CAP_1 |        \
+                                            SPH_SPEC_OPT_V12B_MTP_CAP_2 |        \
+                                            SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N2 | \
+                                            SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N3)
 
 /* Draft source identifiers (`draft_source`) */
 #define SPH_SPEC_SOURCE_NONE               0U
@@ -1771,6 +1779,59 @@ sph_status_t sph_runtime_asr_align_cached_v16(
     sph_asr_aligned_word_v16_t* out_words,
     uint32_t                    out_words_cap,
     sph_error_t*                out_err);
+
+/* ========================================================================== */
+/* Phase P7 (`v1.7` / `D-28`): Hybrid Observer Loop Guard v2.5 & Batch Damp   */
+/*                                                                            */
+/* Strictly additive fixed-width C11 ABI (`uint32_t`, `float`, pointers;      */
+/* zero `size_t`, `enum`, `bool`, `long`, or hidden padding under `-Wpadded`).*/
+/* Frozen `v1.0.1..v1.6` structs and functions above remain untouched.        */
+/* ========================================================================== */
+
+#define SPH_LOOP_GUARD_V17_ABI_VERSION    1U
+#define SPH_LOOP_GUARD_V17_MAX_CYCLE_TOKS 32U
+
+typedef struct sph_loop_guard_escalation_v17 {
+    uint32_t struct_size;         /* offset  0: sizeof(sph_loop_guard_escalation_v17_t) == 184U */
+    uint32_t version;             /* offset  4: SPH_LOOP_GUARD_V17_ABI_VERSION (1U) */
+    uint32_t escalation_level;    /* offset  8: 0..3 */
+    uint32_t consec_triggers;     /* offset 12: sustained trigger streak */
+    uint32_t cycle_tok_count;     /* offset 16: unique cycle tokens in [0..32] */
+    uint32_t damp_gdn_pulse;      /* offset 20: 1U iff GDN damping pulse fires on this step */
+    uint32_t force_think_close;   /* offset 24: 1U iff terminal </think> forced in REASONING */
+    uint32_t active_shadow_valid; /* offset 28: 1U iff sticky shadow band active */
+    uint32_t sticky_shadow_lo;    /* offset 32: sacred_floor <= sticky_shadow_lo */
+    uint32_t sticky_shadow_hi;    /* offset 36: sticky_shadow_lo <= sticky_shadow_hi <= pos */
+    float    cycle_logit_penalty; /* offset 40: >= 0.0f subtracted from cycle_tok_ids */
+    float    think_close_boost;   /* offset 44: >= 0.0f added to think_close_token_id */
+    float    gdn_damp_factor;     /* offset 48: 1.0f normally, 0.5f iff damp_gdn_pulse == 1U */
+    uint32_t reserved0;           /* offset 52: 0U */
+    uint32_t cycle_tok_ids[SPH_LOOP_GUARD_V17_MAX_CYCLE_TOKS]; /* offset 56..183 */
+} sph_loop_guard_escalation_v17_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, struct_size) == 0U,
+                  "sph_loop_guard_escalation_v17_t.struct_size must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, version) == 4U,
+                  "sph_loop_guard_escalation_v17_t.version must be at offset 4");
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, cycle_logit_penalty) == 40U,
+                  "sph_loop_guard_escalation_v17_t.cycle_logit_penalty must be at offset 40");
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, cycle_tok_ids) == 56U,
+                  "sph_loop_guard_escalation_v17_t.cycle_tok_ids must be at offset 56");
+SPH_STATIC_ASSERT(sizeof(sph_loop_guard_escalation_v17_t) == 184U,
+                  "sph_loop_guard_escalation_v17_t must be 184 bytes");
+
+void sph_loop_guard_escalation_v17_init(sph_loop_guard_escalation_v17_t* out);
+
+sph_status_t sph_loop_guard_get_escalation_v17(
+    const sph_loop_guard_t*          guard,
+    sph_loop_guard_escalation_v17_t* out_esc,
+    sph_error_t*                     out_err);
+
+sph_status_t sph_runtime_llm_batch_damp_gdn_v17(
+    sph_llm_batch_pool_t* pool,
+    uint32_t              slot_id,
+    float                 damp_factor,
+    sph_error_t*          out_err);
 
 #ifdef __cplusplus
 } /* extern "C" */

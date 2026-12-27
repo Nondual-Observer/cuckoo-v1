@@ -32,7 +32,7 @@
   },
   "runtime": {
     "repository": "https://github.com/Nondual-Observer/cuckoo-runtime",
-    "version": "v0.2.0",
+    "version": "v0.2.3",
     "kv_cache_262k_gb": 3.09,
     "kv_compression_ratio_vs_fp16": 2.783,
     "metal_min_vram_262k_gb": 8.51,
@@ -50,5 +50,17 @@
     "seed": 42
   },
   "github_repository": "https://github.com/Nondual-Observer/cuckoo-v1",
-  "huggingface_repository": "https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo"
+  "huggingface_repository": "https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo",
+  "release_version": "v2.1.0",
+  "quantization_passport": {
+    "standard": "STD-NAME-01 v1.0",
+    "scheme_tag": "Cuckoo 4-8-6 (4.9 bpw)",
+    "base_bits": "4",
+    "critical_bits": "8",
+    "head_embed_bits": "6",
+    "bpw_total": 4.88,
+    "bpw_display": 4.9,
+    "kv_cache_bits": "4-bit spherical (3.09 GB @ 262,144 tokens)",
+    "legacy_filename_preserved": true
+  }
 }

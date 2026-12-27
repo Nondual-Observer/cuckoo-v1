@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: "If you use Qwen3.5-9B Cuckoo weights, Cuckoo Runtime, or benchmark reports, please cite this repository."
 type: software
-title: "Cuckoo (Qwen/Qwen3.5-9B): 5.61 GB Data-Free 4-Bit Build with Spherical KV Cache and Norm-Preserving Weight Editing"
+title: "Cuckoo 4-8-6 (4.9 bpw) on Qwen3.5-9B: 5.61 GB Data-Free Spherical Build with Spherical KV Cache and Norm-Preserving Weight Editing"
 authors:
   - family-names: "Zhuk"
     given-names: "Igor M."
     orcid: "https://orcid.org/0009-0003-1670-8388"
-version: "2.0.0"
-date-released: "2026-12-25"
+version: "2.1.0"
+date-released: "2026-12-27"
 repository-code: "https://github.com/Nondual-Observer/cuckoo-v1"
 url: "https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo"
 # Released under Cuckoo Non-Commercial Research License v1.0 ("No patent license is granted for commercial use.")

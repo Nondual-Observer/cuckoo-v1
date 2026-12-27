@@ -1,8 +1,8 @@
-# Cuckoo on Qwen3.5-9B (5.61 GB Container for CUDA, Metal, and CPU)
+# Cuckoo 4-8-6 (4.9 bpw) on Qwen3.5-9B (5.61 GB Container for CUDA, Metal, and CPU)
 
-[![Cuckoo Runtime](https://img.shields.io/badge/Runtime-v0.2.0-blue.svg)](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.0) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/Model-v2.1.0-brightgreen.svg)](https://github.com/Nondual-Observer/cuckoo-v1) [![Cuckoo Runtime](https://img.shields.io/badge/Runtime-v0.2.3-blue.svg)](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
-**[Русский README](README_RU.md)** · **[Release Article (EN)](article/ARTICLE_EN.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Cuckoo Runtime v0.2.0](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.0)** · **[Cuckoo Collection](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)**
+**[Русский README](README_RU.md)** · **[Release Article (EN)](article/ARTICLE_EN.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3)** · **[Cuckoo Collection](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)**
 
 > **Author:** Igor M. Zhuk ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Base model:** [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Apache-2.0)  
 > **Inference Runtime (CUDA, Metal, CPU):** [Nondual-Observer/cuckoo-runtime](https://github.com/Nondual-Observer/cuckoo-runtime) · **Weights:** `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` + `tokenizer.json`  
@@ -10,7 +10,7 @@
 > **License:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](LICENSE)). **No patent license is granted for commercial use.**  
 > **Patent Pending (FIPS, RU):** No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, No. 2026138007, No. 2026138397.
 
-This release packages the hybrid reasoning model Qwen3.5-9B into a single 5.61 GB spherical 4-bit container (`qwen35-9b-cuckoo-v2_1-sgne-s4.sph`) built with zero external calibration corpora and zero fine-tuning. The file bundles an embedded 15-tensor Multi-Token Prediction (MTP) draft module, 8-bit and 6-bit protection for critical projections, FP32 recurrent gates, 114 exact norm-preserving rotations inside the upper layers, and 4-bit spherical KV cache support up to 262,144 tokens under [Cuckoo Runtime v0.2.0](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.0). Architecture, benchmark protocols, and limitations are detailed in the [release article](article/ARTICLE_EN.md).
+This release packages the hybrid reasoning model Qwen3.5-9B into a single 5.61 GB spherical container (`qwen35-9b-cuckoo-v2_1-sgne-s4.sph`, scheme Cuckoo 4-8-6 at 4.88 bpw total) built with zero external calibration corpora and zero fine-tuning. The file bundles 4-bit spherical base weights, 8-bit critical projections, 6-bit embeddings/head, FP32 recurrent gates, 114 exact norm-preserving rotations inside the upper layers, an embedded 15-tensor Multi-Token Prediction (MTP) draft module, and 4-bit spherical KV cache support up to 262,144 tokens under [Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3) (snapshot `6ccfdc6`), shipping C11 ABI v1.7 with 213 exported symbols. Architecture, benchmark protocols, and limitations are detailed in the [release article](article/ARTICLE_EN.md).
 
 ![Qwen3.5-9B Cuckoo Specifications](cards/01_specs_en.png)
 
@@ -20,15 +20,15 @@ This release packages the hybrid reasoning model Qwen3.5-9B into a single 5.61 G
 
 ### Logit Fidelity, 262K Memory, and Decode Speed
 
-Across the 56 multilingual prompts of c4_beacon56 (15,815 tokens), Kullback-Leibler divergence (KLD) against 16-bit BF16 is 0.0166 with 96.6% Top-1 token agreement and a 1.010 perplexity ratio (`benchmarks/c4_beacon56_9b_v2_1_verified.json`). Inside Cuckoo Runtime on Apple M1 Max, both MTP and CPU paths produce bit-exact 128/128 token parity against the base Metal path (`benchmarks/mac_metal_llm_report.json`).
+Across the 56 multilingual prompts of c4_beacon56 (15,815 tokens), Kullback-Leibler divergence (KLD) against 16-bit BF16 is 0.0166 with 96.6% Top-1 token agreement and a 1.010 perplexity ratio (`benchmarks/c4_beacon56_9b_v2_1_verified.json`). Inside Cuckoo Runtime v0.2.3 on Tesla T4, M=1 B1 (29.91 tok/s) matches strict FP32 128/128 bit-exact, MTP K=1 to K=3 match M=1 auto1sl 128/128 bit-exact, and 4,195-token DeltaNet WY turbo matches WY FP32 128/128 bit-exact; M=1 auto1sl diverges from strict FP32 at token position 32 due to FP16 accumulation order (`benchmarks/t4_v023_roofline_report.json`).
 
 ![262K Context Memory on Apple Metal](cards/02_memory_262k_en.png)
 
 At the full 262,144-token context on Apple M1 Max, the 4-bit spherical KV cache compresses context buffers from 8.59 GB to 3.09 GB (2.78x compression, saving 5.50 GB), lowering minimum memory from 26.5 GB (16-bit) and 14.2 GB (4-bit with FP16 KV) down to 8.51 GB while passing 12 out of 12 Pi agent tool-calling scenarios (`benchmarks/live_9b_metal_pi12_report.json`).
 
-![GPU Decode Speed on Apple M1 Max](cards/03_speed_gpu_en.png)
+![GPU Decode Speed on Tesla T4 and Apple M1 Max](cards/03_speed_gpu_en.png)
 
-On the same Apple M1 Max stand, single-stream decode rises from 16.2 tok/s (16-bit) to 34.3 tok/s base and 38.3 tok/s with embedded MTP (peaking at 42.4 tok/s on short CLI prompts, with 198.0 tok/s 512-token prefill; 8-core ARM64 CPU with MTP reaches 4.1 tok/s; `benchmarks/mac_metal_llm_report.json`).
+Under Cuckoo Runtime v0.2.3 on NVIDIA Tesla T4 (CUDA 13.0, zero cuBLAS on the hot path, 0 B spills), single-step decode hits 33.31 tok/s (186.9 GB/s effective bandwidth), beating `llama.cpp Q4_K_M` (28.62 tok/s, 5.67 GB) by +16.4% without speculation; enabling embedded MTP lifts throughput to 52.09 tok/s at K=1 (292.2 GB/s effective) and 53.38 tok/s at K=2 (299.5 GB/s effective), with 475-token prefill at 699.9 tok/s and 4,195-token WY prefill at 717.2 tok/s. On Apple M1 Max Metal, decode reaches 38.8 tok/s base and 41.1 tok/s with MTP K=1 on prose, 46.7 tok/s in thinking mode, and 47.6 tok/s on code (267.0 GB/s effective), while 16K prefill speeds up 3.01x over strict FP32 to 143.5 tok/s (`benchmarks/t4_v023_roofline_report.json`, `benchmarks/mac_v023_metal_cpu_report.json`).
 
 ### Reasoning Benchmarks and Long Context
 
@@ -71,23 +71,23 @@ At the native 80K olympiad ceiling, healthy cutoffs drop to 0% (1 loop cutoff, 3
 
 *Values are percentages (unclosed reasoning chains score strictly 0). Sample counts: MultiPL-E Code 48 items; GSM8K 200 items; ARC-Challenge 200 items; AIME 2026 30 items (16-bit across 480 rollouts); AllenAI IFBench 100 paired prompts (530 combined at 32K); LongBench v2 85 of 100 unique documents (16-bit on full set). At release, LongBench v2 reaches 100% completion below 64K (80.6%, 25/31) and 64K to 128K (51.3%, 20/39), plus 15 of 30 documents in the 128K to 194K bucket (80.0%, 12/15). On 6 Tesla T4 NIAH probes (FP16 KV), 5 of 6 pass (3/3 greedy at 32K, 131K, and 260K; 32K and 131K passport; 260K passport failed second key and sum; `benchmarks/v2_9b_32k_80k_audit.json`).*
 
-## Weight Container and Runtime Binaries (v0.2.0)
+## Weight Container and Runtime Binaries (v0.2.3)
 
 | File / Archive | Role | Exact Size | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` | Unified spherical 4-bit container + embedded 15-tensor MTP + 114 rotations (CUDA, Metal, CPU) | 5.61 GB (5,606,268,160 B) | `e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863` |
+| `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` | Unified Cuckoo 4-8-6 (4.88 bpw) container + embedded 15-tensor MTP + 114 rotations (CUDA, Metal, CPU) | 5.61 GB (5,606,268,160 B) | `e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863` |
 | `tokenizer.json` | Standard Qwen3.5-9B BPE vocabulary | 12.81 MB (12,807,982 B) | `5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42` |
-| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Prebuilt Linux x86_64 SDK, CUDA 13.0 static (T4, A100, L4, H100) | 18.47 MB (18,471,570 B) | `eccbecb4ff6ff6548b0d71b520a37685b1f129a9adb75b4091cd9a2125bb72f1` |
-| [cuckoo-engine-bin-macos-arm64-metal.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-macos-arm64-metal.tar.gz) | Prebuilt macOS arm64 SDK, Apple Metal & NEON CPU | 1.44 MB (1,435,129 B) | `1c1c7377cf56f50592127aeb9a134c388b0772a2a8d71a531320404109aa7a72` |
-| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Prebuilt Linux x86_64 CPU SDK (AVX-512 VNNI, AVX2, scalar) | 1.42 MB (1,424,351 B) | `dc050ce16d0e6fd337d892189531891cdc4d9ccea11b1007874d6d9e2e8f2ad1` |
+| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Prebuilt Linux x86_64 SDK, CUDA 13.0 static (T4, A100, L4, H100) | 33.09 MB (33,091,219 B) | `ff58e1546edfa3caf9c5599f3046673142eeca9ff9d5a326a7296403d05a10fb` |
+| [cuckoo-engine-bin-macos-arm64-metal.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-macos-arm64-metal.tar.gz) | Prebuilt macOS arm64 SDK, Apple Metal & NEON CPU | 1.62 MB (1,615,090 B) | `5cfd204e72467f1a56599830b8bb758d53396dd0e04da5797a17b9f1b1df5400` |
+| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Prebuilt Linux x86_64 CPU SDK (AVX-512 VNNI, AVX2, scalar) | 1.56 MB (1,555,174 B) | `219daf3da5f44d9e38ea21aa5b32717ea51c15d3e05191677ba797feb3582c7d` |
 
 ## Quickstart (CLI, Python, and OpenAI HTTP Server)
 
 ```bash
-# 1. Download weights (5.61 GB), tokenizer, and Cuckoo Runtime v0.2.0
+# 1. Download weights (5.61 GB), tokenizer, and Cuckoo Runtime v0.2.3
 huggingface-cli download Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo   qwen35-9b-cuckoo-v2_1-sgne-s4.sph tokenizer.json --local-dir ./weights
 
-curl -fsSL -O https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-macos-arm64-metal.tar.gz
+curl -fsSL -O https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-macos-arm64-metal.tar.gz
 mkdir -p ./cuckoo_sdk && tar -xzf cuckoo-engine-bin-macos-arm64-metal.tar.gz --strip-components=1 -C ./cuckoo_sdk
 
 # 2. Direct reasoning CLI execution
@@ -102,7 +102,7 @@ python3 ./cuckoo_sdk/python/serve_cuckoo.py   --model ./weights/qwen35-9b-cuckoo
 - **Text-only modality:** the original vision encoder was removed during packaging to minimize memory footprint.
 - **Strict character and syllable puzzles:** without external code tools, AllenAI IFBench triggers output loops at 12 – 24% rates across both 16-bit and Cuckoo.
 - **Partial LongBench v2 top bucket and 260K passport NIAH:** LongBench v2 spans 85 of 100 documents (remaining 15 sit in the 128K to 194K bucket), and NIAH 260K passed greedy mode while failing the second key in passport mode.
-- **Custom container format:** `.sph` files run through `cuckoo-runtime` v0.2.0 and are not loaded directly by standard PyTorch or vLLM loaders.
+- **Custom container format:** `.sph` files run through `cuckoo-runtime` v0.2.3 and are not loaded directly by standard PyTorch or vLLM loaders.
 
 ## Support Research
 

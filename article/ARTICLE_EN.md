@@ -1,8 +1,8 @@
-# Cuckoo on Qwen3.5-9B: 5.61 GB Spherical 4-Bit Container for Reasoning and 262K Context
+# Cuckoo 4-8-6 (4.9 bpw) on Qwen3.5-9B: 5.61 GB Spherical Container for Reasoning and 262K Context
 
 **Author:** Igor M. Zhuk ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388))  
-**Release Date:** December 25, 2026  
-**Русская версия:** [ARTICLE_RU.md](ARTICLE_RU.md) · **Repositories:** [Cuckoo Runtime v0.2.0](https://github.com/Nondual-Observer/cuckoo-runtime) · [Hugging Face](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) · [GitHub](https://github.com/Nondual-Observer/cuckoo-v1)  
+**Release Date:** December 27, 2026  
+**Русская версия:** [ARTICLE_RU.md](ARTICLE_RU.md) · **Repositories:** [Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime) · [Hugging Face](https://huggingface.co/Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo) · [GitHub](https://github.com/Nondual-Observer/cuckoo-v1)  
 **Theory (DOT):** [Part I: 2612.00140v1](https://hexagonmath.org/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643)  
 **License:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](../LICENSE)). **No patent license is granted for commercial use.**  
 **Patent Pending (FIPS, RU):** No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, No. 2026138007, No. 2026138397.
@@ -13,12 +13,12 @@
 
 The hybrid Qwen3.5-9B reasoning model combines 24 GatedDeltaNet linear-attention layers and 8 full-attention layers in an 8.95B-parameter text core supporting contexts up to 262,144 tokens. The unquantized 16-bit checkpoint occupies 19.31 GB on disk (17.9 GB text core) and requires roughly 26.5 GB total memory with a dense 262K KV cache, exceeding single 16 GB consumer GPUs. Standard uniform 4-bit compression reduces weight size but injects coordinate rounding noise, breaks reasoning termination on code and math, and leaves context cache memory uncompressed.
 
-This release packages Qwen3.5-9B into a single 5.61 GB spherical 4-bit container with zero external calibration texts and zero fine-tuning, preserves reasoning fidelity under one unified decoding profile, and supports a 4-bit spherical 262K KV cache under Cuckoo Runtime v0.2.0.
+This release packages Qwen3.5-9B into a single 5.61 GB spherical container using the Cuckoo 4-8-6 scheme at 4.88 bpw total with zero external calibration texts and zero fine-tuning, preserves reasoning fidelity under one unified decoding profile, and supports a 4-bit spherical 262K KV cache under Cuckoo Runtime v0.2.3 (snapshot `6ccfdc6`), shipping C11 ABI v1.7 with 213 exported symbols.
 
 All evaluations compare three configurations:
 - **16-bit:** unquantized Qwen/Qwen3.5-9B (17.9 GB BF16 text core) evaluated under official reference profiles;
 - **4-bit:** standard blockwise 4-bit quantization (group size 64) on the same benchmark suites and memory traces;
-- **Cuckoo:** unified 5.61 GB 4-bit container `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` with an embedded 15-tensor MTP draft module and 114 norm-preserving upper-layer rotations.
+- **Cuckoo 4-8-6 (4.9 bpw):** unified 5.61 GB container `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` (4.88 bpw total) with an embedded 15-tensor MTP draft module and 114 norm-preserving upper-layer rotations.
 
 ---
 
@@ -34,7 +34,7 @@ The container `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` requires no external calibrati
 3. **114 norm-preserving upper-layer rotations.** Output projections across layers 28 – 31 apply 114 exact norm-preserving row rotations without retraining, stabilizing reasoning closure so a single sampling profile works across code and reasoning.
 4. **Embedded 15-tensor MTP head and 4-bit spherical KV cache.** Multi-token speculative drafting resides inside the same 5.61 GB container, and positional rotary channels are separated from semantic value channels to shrink 262K KV cache from 8.59 GB to 3.09 GB.
 
-Across the 56 multilingual prompts of c4_beacon56 (15,815 tokens), Kullback-Leibler divergence (KLD) against 16-bit BF16 is 0.0166 with 96.6% Top-1 token agreement and a 1.010 perplexity ratio (`benchmarks/c4_beacon56_9b_v2_1_verified.json`). On Apple M1 Max Metal, both MTP and pure-CPU execution match the base Metal path across all 128/128 deterministic tokens (`benchmarks/mac_metal_llm_report.json`).
+Across the 56 multilingual prompts of c4_beacon56 (15,815 tokens), Kullback-Leibler divergence (KLD) against 16-bit BF16 is 0.0166 with 96.6% Top-1 token agreement and a 1.010 perplexity ratio (`benchmarks/c4_beacon56_9b_v2_1_verified.json`). Under Cuckoo Runtime v0.2.3 on Tesla T4, M=1 B1 (29.91 tok/s) matches strict FP32 128/128 bit-exact, MTP K=1 to K=3 match M=1 auto1sl 128/128 bit-exact, and 4,195-token DeltaNet WY turbo matches WY FP32 128/128 bit-exact; M=1 auto1sl diverges from strict FP32 at token position 32 due to FP16 accumulation order (`benchmarks/t4_v023_roofline_report.json`).
 
 ---
 
@@ -48,11 +48,11 @@ In Qwen3.5-9B, 24 recurrent layers maintain a constant 50 MB state regardless of
 
 On Apple M1 Max, 4-bit spherical KV compression shrinks 262K context buffers 2.78x down to 3.09 GB, saving 5.50 GB over FP16 and passing 12 of 12 Pi agentic tool-calling workflows (file read/edit, shell commands, parallel calls, error recovery, and client disconnect abort recovery).
 
-![GPU Decode Speed on Apple M1 Max](../cards/03_speed_gpu_en.png)
+![GPU Decode Speed on Tesla T4 and Apple M1 Max](../cards/03_speed_gpu_en.png)
 
-*On the same Apple M1 Max stand, single-stream decode rises 2.4x over 16-bit: from 16.2 tok/s to 34.3 tok/s base and 38.3 tok/s with embedded MTP at exact 128/128 parity (`benchmarks/mac_metal_llm_report.json`).*
+*Cuckoo Runtime v0.2.3 GPU throughput: Tesla T4 reaches 33.31 tok/s single-step and 53.38 tok/s with MTP K=2 (299.5 GB/s effective), while Apple M1 Max Metal reaches 38.9 tok/s base and 47.6 tok/s with MTP K=1 on code (`benchmarks/t4_v023_roofline_report.json`, `benchmarks/mac_v023_metal_cpu_report.json`).*
 
-On Apple M1 Max, 512-token prefill reaches 198.0 tok/s, short CLI prompts reach 42.4 tok/s, and 8-core ARM64 pure-CPU decode achieves 4.1 tok/s with MTP.
+On NVIDIA Tesla T4 (CUDA 13.0, zero cuBLAS on the hot path, 0 B spills), single-step decode reaches 33.31 tok/s (186.9 GB/s effective), beating `llama.cpp Q4_K_M` (28.62 tok/s, 5.67 GB) by +16.4% without speculation; MTP lifts throughput to 52.09 tok/s at K=1 and 53.38 tok/s at K=2, while 475-token prefill hits 699.9 tok/s and 4,195-token WY prefill hits 717.2 tok/s. On Apple M1 Max Metal, decode reaches 41.1 tok/s on prose (K=1), 46.7 tok/s in thinking mode, and 47.6 tok/s on code (267.0 GB/s effective), while 16K prefill speeds up 3.01x over strict FP32 to 143.5 tok/s.
 
 ---
 

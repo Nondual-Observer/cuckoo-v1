@@ -1,0 +1,58 @@
+{
+  "release": "v0.2.3",
+  "commit": "6ccfdc681a31541c0ee778e9cc40b616df6f65b6",
+  "hardware": "Apple M1 Max (32 GB Unified Memory, 400 GB/s peak bandwidth, Metal + ARM64 NEON 8T)",
+  "ctest": {
+    "passed": 33,
+    "total": 33
+  },
+  "abi_symbols": 213,
+  "models": {
+    "qwen35_4b": {
+      "canonical_scheme": "Cuckoo 4-8-4 (4.7 bpw)",
+      "exact_bpw": 4.71,
+      "size_gb": 2.55,
+      "metal": {
+        "decode_prose_strict_tok_s": 56.2,
+        "decode_prose_mtp_k1_tok_s": 59.4,
+        "decode_code_strict_tok_s": 55.1,
+        "decode_code_mtp_k2_tok_s": 64.0,
+        "effective_bw_code_k2_gb_s": 163.2,
+        "prefill_512_tok_s": 430.8,
+        "prefill_4k_tok_s_range": [
+          331.6,
+          342.5
+        ],
+        "prefill_16k_tok_s": 181.1,
+        "prefill_16k_strict_tok_s": 54.9,
+        "llamacpp_q4_k_m_decode_tok_s": "65.4 +/- 5.2"
+      },
+      "cpu_arm64_8t": {
+        "decode_strict_tok_s": 10.48,
+        "decode_k0_tok_s": 24.08,
+        "decode_mtp_k2_tok_s": 29.1,
+        "effective_bw_k2_gb_s": 74.2,
+        "prefill_strict_tok_s": 28.5,
+        "prefill_turbo_tok_s": 150.8
+      }
+    },
+    "qwen35_9b": {
+      "canonical_scheme": "Cuckoo 4-8-6 (4.9 bpw)",
+      "exact_bpw": 4.88,
+      "size_gb": 5.61,
+      "metal": {
+        "decode_prose_strict_tok_s": 35.0,
+        "decode_prose_k0_tok_s": 38.8,
+        "decode_prose_mtp_k1_tok_s": 41.1,
+        "decode_thinking_k0_tok_s": 37.4,
+        "decode_thinking_default_tok_s": 46.7,
+        "decode_code_strict_tok_s": 35.8,
+        "decode_code_k0_tok_s": 38.9,
+        "decode_code_mtp_k1_tok_s": 47.6,
+        "effective_bw_code_k1_gb_s": 267.0,
+        "prefill_16k_tok_s": 143.5,
+        "prefill_16k_strict_tok_s": 47.6
+      }
+    }
+  }
+}

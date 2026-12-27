@@ -1,8 +1,8 @@
-# Cuckoo на базе Qwen3.5-9B (5,61 ГБ для CUDA, Metal и CPU)
+# Cuckoo 4-8-6 (4.9 bpw) на базе Qwen3.5-9B (5,61 ГБ для CUDA, Metal и CPU)
 
-[![Cuckoo Runtime](https://img.shields.io/badge/Runtime-v0.2.0-blue.svg)](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.0) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
+[![Релиз](https://img.shields.io/badge/Model-v2.1.0-brightgreen.svg)](https://github.com/Nondual-Observer/cuckoo-v1) [![Cuckoo Runtime](https://img.shields.io/badge/Runtime-v0.2.3-blue.svg)](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
-**[English README](README.md)** · **[Релизная статья (RU)](article/ARTICLE_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Движок Cuckoo Runtime v0.2.0](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.0)** · **[Коллекция Cuckoo](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)**
+**[English README](README.md)** · **[Релизная статья (RU)](article/ARTICLE_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Движок Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3)** · **[Коллекция Cuckoo](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)**
 
 > **Автор:** И. М. Жук ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Базовая модель:** [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) (Apache-2.0)  
 > **Рантайм (CUDA, Metal, CPU):** [Nondual-Observer/cuckoo-runtime](https://github.com/Nondual-Observer/cuckoo-runtime) · **Веса:** `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` + `tokenizer.json`  
@@ -10,7 +10,7 @@
 > **Лицензия:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](LICENSE)). **No patent license is granted for commercial use.**  
 > **Патентные заявки РФ (ФИПС):** № 2026137954, № 2026137952, № 2026138012, № 2026138010, № 2026138007, № 2026138397.
 
-Единый сферический 4-битный контейнер `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` объёмом 5,61 ГБ собран для гибридной рассуждающей модели Qwen3.5-9B без внешних калибровочных корпусов и без дообучения. Файл включает встроенный 15-тензорный модуль чернового предсказания (MTP), 8-битную и 6-битную защиту критических проекций, рекуррентные вентили в полной точности FP32, 114 точных нормосохраняющих поворотов в верхних слоях и поддержку 4-битного сферического KV-кэша до 262 144 токенов под управлением [Cuckoo Runtime v0.2.0](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.0). Подробный разбор архитектуры, протоколы проверок и ограничения вынесены в [релизную статью](article/ARTICLE_RU.md).
+Единый сферический контейнер `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` объёмом 5,61 ГБ по схеме Cuckoo 4-8-6 с честной битностью 4,88 bpw собран для гибридной рассуждающей модели Qwen3.5-9B без внешних калибровочных корпусов и без дообучения. Файл включает 4-битные сферические базовые веса, 8-битные критические проекции, 6-битные эмбеддинги и голову, рекуррентные вентили FP32, 114 точных нормосохраняющих поворотов в верхних слоях, встроенный 15-тензорный модуль чернового предсказания (MTP) и поддержку 4-битного сферического KV-кэша до 262 144 токенов под управлением [Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3) (срез `6ccfdc6`) с интерфейсом C11 ABI v1.7 на 213 символов. Подробный разбор архитектуры, протоколы проверок и ограничения вынесены в [релизную статью](article/ARTICLE_RU.md).
 
 ![Спецификации модели Qwen3.5-9B Cuckoo](cards/01_specs_ru.png)
 
@@ -20,15 +20,15 @@
 
 ### Распределение логитов, память 262K и скорость
 
-На контрольном наборе из 56 разноязычных текстов (15 815 токенов) расхождение с 16-bit BF16 по дивергенции Кульбака-Лейблера (KLD) составляет 0,0166 при 96,6% совпадения первого токена и отношении перплексии 1,010 (`benchmarks/c4_beacon56_9b_v2_1_verified.json`). На проверке в Cuckoo Runtime на Apple M1 Max режимы MTP и CPU полностью совпадают по всем 128 из 128 токенов с базовым Metal-путём (`benchmarks/mac_metal_llm_report.json`).
+На контрольном наборе из 56 разноязычных текстов (15 815 токенов) расхождение с 16-bit BF16 по дивергенции Кульбака-Лейблера (KLD) составляет 0,0166 при 96,6% совпадения первого токена и отношении перплексии 1,010 (`benchmarks/c4_beacon56_9b_v2_1_verified.json`). В Cuckoo Runtime v0.2.3 на Tesla T4 режим M=1 B1 (29,91 ток/с) совпадает 128/128 со строгим FP32, режимы MTP от K=1 до K=3 совпадают 128/128 с M=1 auto1sl, а длинный префилл 4 195 токенов DeltaNet WY turbo совпадает 128/128 с WY FP32; режим M=1 auto1sl расходится со строгим FP32 на 32-м токене из-за порядка сложения FP16 (`benchmarks/t4_v023_roofline_report.json`).
 
 ![Память на контексте 262K](cards/02_memory_262k_ru.png)
 
 На Apple M1 Max при полном контексте 262 144 токенов 4-битный сферический KV-кэш сжимает буфер с 8,59 до 3,09 ГБ (в 2,78 раза, экономия 5,50 ГБ), снижая минимальный порог памяти с 26,5 ГБ у 16-bit и 14,2 ГБ у обычного 4-bit (с FP16 KV) до 8,51 ГБ при прохождении 12 из 12 агентных сценариев Pi (`benchmarks/live_9b_metal_pi12_report.json`).
 
-![Скорость декода на Apple M1 Max](cards/03_speed_gpu_ru.png)
+![Скорость декода на Tesla T4 и Apple M1 Max](cards/03_speed_gpu_ru.png)
 
-На том же стенде Apple M1 Max генерация ускоряется с 16,2 ток/с у 16-bit до 34,3 ток/с в базовом шаге Cuckoo и до 38,3 ток/с со встроенным модулем MTP (короткие CLI-ответы до 42,4 ток/с; чтение 512-токенового промпта 198,0 ток/с; на 8 ядрах ARM64 CPU с MTP скорость составляет 4,1 ток/с; `benchmarks/mac_metal_llm_report.json`).
+В Cuckoo Runtime v0.2.3 на NVIDIA Tesla T4 (CUDA 13.0, без cuBLAS на горячем пути, 0 Б спиллов) базовый шаг генерации достигает 33,31 ток/с (эффективная пропускная способность 186,9 ГБ/с), опережая `llama.cpp Q4_K_M` (28,62 ток/с, 5,67 ГБ) на +16,4% без спекуляции; встроенный MTP ускоряет декод до 52,09 ток/с при K=1 (292,2 ГБ/с) и 53,38 ток/с при K=2 (299,5 ГБ/с), чтение 475 токенов достигает 699,9 ток/с, а префилл 4 195 токенов WY идёт на скорости 717,2 ток/с. На Apple M1 Max Metal генерация достигает 38,8 ток/с в базовом шаге и 41,1 ток/с с MTP K=1 на прозе, 46,7 ток/с в режиме рассуждений и 47,6 ток/с на коде (267,0 ГБ/с), а префилл 16K ускоряется в 3,01 раза над строгим FP32 до 143,5 ток/с (`benchmarks/t4_v023_roofline_report.json`, `benchmarks/mac_v023_metal_cpu_report.json`).
 
 ### Публичные бенчмарки и длинный контекст
 
@@ -71,23 +71,23 @@
 
 *Значения приведены в процентах (незакрытые рассуждения оцениваются строго в 0). Выборки: MultiPL-E Code 48 задач; GSM8K 200 задач; ARC-Challenge 200 задач; AIME 2026 30 задач (16-bit по 480 прогонам); AllenAI IFBench 100 парных промптов (суммарно 530 на 32K); LongBench v2 85 из 100 уникальных документов (16-bit по полному набору). На LongBench v2 полностью закрыты бакеты до 64K (80,6%, 25/31) и от 64K до 128K (51,3%, 20/39) и половина бакета от 128K до 194K (80,0%, 12/15). На 6 проверках NIAH на Tesla T4 пройдено 5 из 6 тестов (все 3 в жадном режиме на 32K, 131K и 260K и тесты 32K и 131K в паспортном режиме; 260K в паспортном режиме не вывел второй ключ и сумму; `benchmarks/v2_9b_32k_80k_audit.json`).*
 
-## Контейнер весов и бинарные пакеты рантайма (v0.2.0)
+## Контейнер весов и бинарные пакеты рантайма (v0.2.3)
 
 | Файл / Архив | Назначение | Точный размер | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` | Единый сферический 4-битный контейнер + встроенный 15-тензорный MTP + 114 поворотов (CUDA, Metal, CPU) | 5,61 ГБ (5 606 268 160 Б) | `e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863` |
+| `qwen35-9b-cuckoo-v2_1-sgne-s4.sph` | Единый контейнер Cuckoo 4-8-6 (4,88 bpw) + встроенный 15-тензорный MTP + 114 поворотов (CUDA, Metal, CPU) | 5,61 ГБ (5 606 268 160 Б) | `e67d9cb7fd9f6f5bd16e2e6126ffc38e0557ac61d67a4584ffc06bb89249e863` |
 | `tokenizer.json` | Стандартный BPE словарь Qwen3.5-9B | 12,81 МБ (12 807 982 Б) | `5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42` |
-| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Готовый SDK Linux x86_64, CUDA 13.0 static (T4, A100, L4, H100) | 18,47 МБ (18 471 570 Б) | `eccbecb4ff6ff6548b0d71b520a37685b1f129a9adb75b4091cd9a2125bb72f1` |
-| [cuckoo-engine-bin-macos-arm64-metal.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-macos-arm64-metal.tar.gz) | Готовый SDK macOS arm64, Apple Metal и NEON CPU | 1,44 МБ (1 435 129 Б) | `1c1c7377cf56f50592127aeb9a134c388b0772a2a8d71a531320404109aa7a72` |
-| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Готовый SDK Linux x86_64 CPU (AVX-512 VNNI, AVX2, скалярный путь) | 1,42 МБ (1 424 351 Б) | `dc050ce16d0e6fd337d892189531891cdc4d9ccea11b1007874d6d9e2e8f2ad1` |
+| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Готовый SDK Linux x86_64, CUDA 13.0 static (T4, A100, L4, H100) | 33,09 МБ (33 091 219 Б) | `ff58e1546edfa3caf9c5599f3046673142eeca9ff9d5a326a7296403d05a10fb` |
+| [cuckoo-engine-bin-macos-arm64-metal.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-macos-arm64-metal.tar.gz) | Готовый SDK macOS arm64, Apple Metal и NEON CPU | 1,62 МБ (1 615 090 Б) | `5cfd204e72467f1a56599830b8bb758d53396dd0e04da5797a17b9f1b1df5400` |
+| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Готовый SDK Linux x86_64 CPU (AVX-512 VNNI, AVX2, скалярный путь) | 1,56 МБ (1 555 174 Б) | `219daf3da5f44d9e38ea21aa5b32717ea51c15d3e05191677ba797feb3582c7d` |
 
 ## Быстрый старт (CLI, Python и OpenAI HTTP-сервер)
 
 ```bash
-# 1. Загрузка весов (5,61 ГБ), словаря и рантайма Cuckoo Runtime v0.2.0
+# 1. Загрузка весов (5,61 ГБ), словаря и рантайма Cuckoo Runtime v0.2.3
 huggingface-cli download Nondual-Observer/Qwen3.5-9B-DOT-Cuckoo   qwen35-9b-cuckoo-v2_1-sgne-s4.sph tokenizer.json --local-dir ./weights
 
-curl -fsSL -O https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.0/cuckoo-engine-bin-macos-arm64-metal.tar.gz
+curl -fsSL -O https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-macos-arm64-metal.tar.gz
 mkdir -p ./cuckoo_sdk && tar -xzf cuckoo-engine-bin-macos-arm64-metal.tar.gz --strip-components=1 -C ./cuckoo_sdk
 
 # 2. Прямой запуск рассуждений из командной строки
@@ -102,7 +102,7 @@ python3 ./cuckoo_sdk/python/serve_cuckoo.py   --model ./weights/qwen35-9b-cuckoo
 - **Текстовый режим:** визуальный энкодер исходной модели удалён при упаковке для экономии памяти.
 - **Строгие символьные и слоговые инструкции:** без внешних инструментов задачи AllenAI IFBench вызывают петли на уровне 12 – 24% и в 16-bit, и в Cuckoo.
 - **Неполный остаток сверхдлинного LongBench v2 и паспортный NIAH 260K:** в LongBench v2 пройдены 85 из 100 документов (незавершённый остаток 15 документов относится к сверхдлинному диапазону от 128K до 194K), а проверка NIAH 260K прошла в жадном режиме, но не вывела второй ключ в паспортном режиме.
-- **Собственный формат контейнера:** файлы `.sph` исполняются через `cuckoo-runtime` v0.2.0 и не поддерживаются стандартными загрузчиками PyTorch или vLLM.
+- **Собственный формат контейнера:** файлы `.sph` исполняются через `cuckoo-runtime` v0.2.3 и не поддерживаются стандартными загрузчиками PyTorch или vLLM.
 
 ## Поддержка исследований
 
