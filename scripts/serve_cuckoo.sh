@@ -121,10 +121,33 @@ pinned_runtime_sha256() {
   esac
 }
 
+find_unpacked_lib() {
+  find "$1" -type f \( -name 'libsph_shared.so' -o -name 'libsph_shared.dylib' \) 2>/dev/null | head -n 1 || true
+}
+
+find_unpacked_server_py() {
+  if [[ -f "$1/python/serve_cuckoo.py" ]]; then
+    echo "$1/python/serve_cuckoo.py"
+  else
+    find "$1" -type f -path '*/python/serve_cuckoo.py' 2>/dev/null | head -n 1 || true
+  fi
+}
+
 # 1. Locate or download + SHA-256 verify `cuckoo-runtime` native shared library
+LIB_PATH=""
+extract_dir=""
+_CUCKOO_UNPACK_TMP_DIR=""
+
+cleanup_unpack_tmp() {
+  if [[ -n "${_CUCKOO_UNPACK_TMP_DIR:-}" ]]; then
+    rm -rf "$_CUCKOO_UNPACK_TMP_DIR"
+    _CUCKOO_UNPACK_TMP_DIR=""
+  fi
+}
+
 resolve_runtime_lib() {
   if [[ -n "${CUCKOO_LIB_PATH:-}" && -f "$CUCKOO_LIB_PATH" ]]; then
-    echo "$CUCKOO_LIB_PATH"
+    LIB_PATH="$CUCKOO_LIB_PATH"
     return 0
   fi
 
@@ -137,7 +160,7 @@ resolve_runtime_lib() {
     "/opt/cuckoo-runtime/lib/libsph_shared.so" \
     "/opt/cuckoo-runtime/lib/libsph_shared.dylib"; do
     if [[ -f "$cand" ]]; then
-      echo "$cand"
+      LIB_PATH="$cand"
       return 0
     fi
   done
@@ -161,55 +184,128 @@ resolve_runtime_lib() {
   fi
 
   mkdir -p "$RUNTIME_DIR"
+  local asset_name="${asset##*/}"
   local url="https://github.com/${RUNTIME_REPO}/releases/download/${RUNTIME_VER}/${asset}"
   local sums_url="https://github.com/${RUNTIME_REPO}/releases/download/${RUNTIME_VER}/SHA256SUMS.txt"
-  local tgz="${RUNTIME_DIR}/${asset}"
-  local extract_dir="${RUNTIME_DIR}/unpacked-${RUNTIME_VER}"
+  local tgz="${RUNTIME_DIR}/${asset_name}"
 
-  local expected_sha="${CUCKOO_RUNTIME_SHA256:-$(pinned_runtime_sha256 "$asset")}"
+  local expected_sha="${CUCKOO_RUNTIME_SHA256:-$(pinned_runtime_sha256 "$asset_name")}"
   if [[ -z "$expected_sha" ]]; then
     echo "Fetching SHA256SUMS.txt for ${RUNTIME_REPO}@${RUNTIME_VER}..." >&2
     local sums_file="${RUNTIME_DIR}/SHA256SUMS-${RUNTIME_VER}.txt"
-    curl -fsSL "$sums_url" -o "$sums_file"
-    expected_sha="$(awk -v a="$asset" '$2==a || $2==("./" a) {print tolower($1); exit}' "$sums_file")"
+    local sums_part="${sums_file}.part.$$"
+    if ! curl -fsSL "$sums_url" -o "$sums_part"; then
+      rm -f "$sums_part"
+      return 1
+    fi
+    mv -f "$sums_part" "$sums_file"
+    expected_sha="$(awk -v a="$asset_name" '$2==a || $2==("./" a) {print tolower($1); exit}' "$sums_file")"
   fi
   if [[ -z "$expected_sha" ]]; then
-    echo "ERROR: Could not resolve expected SHA-256 for ${asset}; refusing unverified download!" >&2
+    echo "ERROR: Could not resolve expected SHA-256 for ${asset_name}; refusing unverified download!" >&2
     return 1
   fi
 
   if [[ ! -f "$tgz" ]] || [[ "$(sha256_file "$tgz")" != "$expected_sha" ]]; then
     echo "Downloading ${url}..." >&2
-    curl -fsSL "$url" -o "${tgz}.part"
-    mv "${tgz}.part" "$tgz"
+    local tgz_part="${tgz}.part.$$"
+    if ! curl -fsSL "$url" -o "$tgz_part"; then
+      rm -f "$tgz_part"
+      return 1
+    fi
+    mv -f "$tgz_part" "$tgz"
   fi
 
-  local actual_sha
-  actual_sha="$(sha256_file "$tgz")"
-  if [[ "$actual_sha" != "$expected_sha" ]]; then
-    echo "ERROR: SHA-256 verification FAILED for ${asset}!" >&2
+  local archive_sha256
+  archive_sha256="$(sha256_file "$tgz")"
+  if [[ "$archive_sha256" != "$expected_sha" ]]; then
+    echo "ERROR: SHA-256 verification FAILED for ${asset_name}!" >&2
     echo "  expected: ${expected_sha}" >&2
-    echo "  actual:   ${actual_sha}" >&2
+    echo "  actual:   ${archive_sha256}" >&2
     rm -f "$tgz"
     return 1
   fi
-  echo "Verified ${asset} SHA-256=${actual_sha}" >&2
+  echo "Verified ${asset_name} SHA-256=${archive_sha256}" >&2
 
+  # Key extraction cache directory by version, sanitized archive stem, and 12-hex SHA-256 prefix
+  local sha12="${archive_sha256:0:12}"
+  local archive_stem="${asset_name%.tar.gz}"
+  archive_stem="${archive_stem%.tgz}"
+  archive_stem="${archive_stem%.tar}"
+  archive_stem="$(printf '%s' "$archive_stem" | LC_ALL=C sed -E 's/[^A-Za-z0-9._-]+/_/g; s/^[_.-]+//; s/[_.-]+$//')"
+  [[ -n "$archive_stem" ]] || archive_stem="archive"
+  extract_dir="${RUNTIME_DIR}/unpacked-${RUNTIME_VER}-${archive_stem}-${sha12}"
+
+  local need_extract=0
   if [[ ! -d "$extract_dir" ]]; then
-    mkdir -p "$extract_dir"
-    tar -xzf "$tgz" -C "$extract_dir"
+    need_extract=1
+  elif [[ -z "$(find_unpacked_lib "$extract_dir")" || -z "$(find_unpacked_server_py "$extract_dir")" ]]; then
+    echo "WARNING: Incomplete cached runtime directory ${extract_dir}; re-extracting..." >&2
+    rm -rf "$extract_dir"
+    need_extract=1
+  fi
+
+  if [[ "$need_extract" -eq 1 ]]; then
+    local tmp_dir="${extract_dir}.tmp.$$"
+    _CUCKOO_UNPACK_TMP_DIR="$tmp_dir"
+    rm -rf "$tmp_dir"
+    mkdir -p "$tmp_dir"
+    trap cleanup_unpack_tmp INT TERM EXIT
+
+    if ! tar -xzf "$tgz" -C "$tmp_dir"; then
+      echo "ERROR: Failed to extract ${asset_name}" >&2
+      cleanup_unpack_tmp
+      trap - INT TERM EXIT
+      return 1
+    fi
+
+    local tmp_lib tmp_srv
+    tmp_lib="$(find_unpacked_lib "$tmp_dir")"
+    tmp_srv="$(find_unpacked_server_py "$tmp_dir")"
+    if [[ -z "$tmp_lib" || -z "$tmp_srv" ]]; then
+      echo "ERROR: Required runtime files (libsph_shared.* and python/serve_cuckoo.py) not found inside ${asset_name}" >&2
+      cleanup_unpack_tmp
+      trap - INT TERM EXIT
+      return 1
+    fi
+
+    # Atomic publish; handle concurrent launcher race cleanly without nesting tmp_dir inside extract_dir
+    local published=0
+    if [[ ! -e "$extract_dir" ]]; then
+      if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import os,sys; os.rename(sys.argv[1], sys.argv[2])' "$tmp_dir" "$extract_dir" 2>/dev/null && published=1 || published=0
+      elif [[ "$(uname -s)" == "Linux" ]]; then
+        mv -T "$tmp_dir" "$extract_dir" 2>/dev/null && published=1 || published=0
+      else
+        mv "$tmp_dir" "$extract_dir" 2>/dev/null && published=1 || published=0
+      fi
+    fi
+
+    if [[ "$published" -eq 1 ]]; then
+      _CUCKOO_UNPACK_TMP_DIR=""
+    else
+      if [[ -d "$extract_dir" && -n "$(find_unpacked_lib "$extract_dir")" && -n "$(find_unpacked_server_py "$extract_dir")" ]]; then
+        cleanup_unpack_tmp
+      else
+        echo "ERROR: Failed to publish extracted runtime to ${extract_dir}" >&2
+        cleanup_unpack_tmp
+        trap - INT TERM EXIT
+        return 1
+      fi
+    fi
+    trap - INT TERM EXIT
   fi
 
   local found_lib
-  found_lib="$(find "$extract_dir" -type f \( -name 'libsph_shared.so' -o -name 'libsph_shared.dylib' \) | head -1)"
+  found_lib="$(find_unpacked_lib "$extract_dir")"
   if [[ -z "$found_lib" ]]; then
-    echo "ERROR: libsph_shared not found inside ${asset}" >&2
+    echo "ERROR: libsph_shared not found inside ${asset_name}" >&2
     return 1
   fi
-  echo "$found_lib"
+  LIB_PATH="$found_lib"
 }
 
-LIB_PATH="$(resolve_runtime_lib)"
+resolve_runtime_lib
 LIB_DIR="$(dirname "$LIB_PATH")"
 export CUCKOO_LIB_PATH="$LIB_PATH"
 if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -225,12 +321,16 @@ if [[ -z "$SERVER_PY" ]]; then
   for cand in \
     "$REPO_ROOT/python/serve_cuckoo.py" \
     "$SCRIPT_DIR/serve_cuckoo.py" \
-    "${RUNTIME_DIR}/unpacked-${RUNTIME_VER}/python/serve_cuckoo.py"; do
-    if [[ -f "$cand" ]]; then
+    "${extract_dir:+${extract_dir}/python/serve_cuckoo.py}" \
+    "$(cd "$LIB_DIR/.." 2>/dev/null && pwd)/python/serve_cuckoo.py"; do
+    if [[ -n "$cand" && -f "$cand" ]]; then
       SERVER_PY="$cand"
       break
     fi
   done
+  if [[ -z "$SERVER_PY" && -n "$extract_dir" && -d "$extract_dir" ]]; then
+    SERVER_PY="$(find_unpacked_server_py "$extract_dir")"
+  fi
 fi
 if [[ -z "$SERVER_PY" || ! -f "$SERVER_PY" ]]; then
   echo "ERROR: Could not locate serve_cuckoo.py (set CUCKOO_SERVER_PY)" >&2
